@@ -1,0 +1,64 @@
+# Render blueprint for the Hello Music server (Go backend): Listen Together,
+# live presence, and the release API + admin dashboard behind the in-app
+# "new update" notices (see README: Releases and update notices).
+#
+# Deploy this service manually on Render Dashboard (Recommended):
+# - New -> Web Service, connect repo
+# - Root Directory: backend
+# - Runtime: Go
+# - Build Command: go build -o server .
+# - Start Command: ./server
+# - Health Check Path: /healthz
+# - Plan: Free
+# - Region: Singapore (or closest to you)
+# - Instances: 1 (Parties live in memory, so keep to 1 instance)
+
+services:
+  - type: web
+    name: hello-music-server
+    runtime: go
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: go build -o server .
+    startCommand: ./server
+    healthCheckPath: /healthz
+    numInstances: 1
+    envVars:
+      - key: JAM_MAX_MEMBERS
+        value: "5"
+      - key: JAM_STATE_HEARTBEAT_MS
+        value: "5000"
+      - key: JAM_MAX_UPCOMING_QUEUE
+        value: "25"
+      - key: JAM_MAX_PARTIES
+        value: "50"
+      - key: JAM_CREATE_RATE_PER_MINUTE
+        value: "2"
+      - key: JAM_CONNECTION_IDLE_MS
+        value: "900000"
+      # Render terminates TLS and supplies the real client IP in X-Forwarded-For.
+      - key: JAM_TRUST_PROXY
+        value: "true"
+      # Set to the public https origin (e.g. https://party.example.com) when a
+      # proxy in front of Render may not carry X-Forwarded-Proto through;
+      # invite deep links then use it verbatim.
+      - key: JAM_PUBLIC_ORIGIN
+        sync: false
+      # The web app's origin(s), comma-separated (e.g. https://hello-music.pages.dev).
+      # Browsers need it for the release API's fetch and event stream; the
+      # Android app sends no Origin and needs nothing here.
+      - key: JAM_ALLOWED_ORIGINS
+        sync: false
+      # Signs in to /admin. Render generates a long random value; read it under
+      # the service's Environment tab. Never put it in the web or Android build.
+      - key: RELEASE_ADMIN_TOKEN
+        generateValue: true
+      # The free plan's disk is wiped on every deploy and restart, so releases
+      # are kept in a private GitHub gist: its id, and a token with only the
+      # "gist" scope. Without both the server keeps them in data/releases.json,
+      # which only survives on a paid instance with a persistent disk.
+      - key: RELEASES_GIST_ID
+        sync: false
+      - key: RELEASES_GITHUB_TOKEN
+        sync: false
