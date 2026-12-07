@@ -95,7 +95,7 @@ describe('UnifiedCinematicLanguageSelector — ONE Single 8-Actor Composition', 
 
     const expectedMapping: [string, string, string][] = [
       ['telugu', 'Mahesh Babu', 'Telugu'],
-      ['hindi', 'Shah Rukh Khan', 'Hindi'],
+      ['hindi', 'Anuv Jain', 'Hindi'],
       ['tamil', 'Rajinikanth', 'Tamil'],
       ['malayalam', 'Mohanlal', 'Malayalam'],
       ['kannada', 'Yash', 'Kannada'],

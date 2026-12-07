@@ -33,6 +33,7 @@ function proxied(raw: string): string | null {
 }
 
 let installed = false;
+let proxyEnabled = true;
 
 /** Routes the page's fetch and XHR calls to YouTube through the local proxy. */
 export function installLocalProxy(): void {
@@ -41,6 +42,7 @@ export function installLocalProxy(): void {
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (!proxyEnabled) return nativeFetch(input, init);
     const raw = input instanceof Request ? input.url : input.toString();
     const target = proxied(raw);
     if (!target) return nativeFetch(input, init);
@@ -53,7 +55,7 @@ export function installLocalProxy(): void {
 
   const nativeOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function open(this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
-    const target = proxied(url.toString());
+    const target = proxyEnabled ? proxied(url.toString()) : null;
     return (nativeOpen as (...args: unknown[]) => void).call(this, method, target ?? url, ...rest);
   } as typeof XMLHttpRequest.prototype.open;
 }
@@ -91,8 +93,10 @@ export const localBridge: Bridge = {
 export async function detectLocalBridge(): Promise<DetectedExtension | null> {
   try {
     const info = await localBridge.call('ping', {}, { timeoutMs: 1500 });
+    proxyEnabled = true;
     return { bridge: localBridge, info };
   } catch {
+    proxyEnabled = false;
     return null;
   }
 }

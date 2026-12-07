@@ -67,6 +67,13 @@ const DROP_REQUEST = new Set([
   'sec-fetch-mode',
   'sec-fetch-dest',
   'sec-fetch-storage-access',
+  'expect',
+  'keep-alive',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  'proxy-connection',
 ]);
 
 /** Not passed back: Node already decoded the body, and cookies stay out. */
@@ -117,7 +124,9 @@ async function handleProxy(req: IncomingMessage, res: ServerResponse): Promise<v
   const method = req.method ?? 'GET';
   const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
   const controller = new AbortController();
-  res.on('close', () => controller.abort());
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
 
   let upstream: Response;
   try {

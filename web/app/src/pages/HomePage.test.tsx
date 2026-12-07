@@ -238,7 +238,7 @@ describe('Language-based Song Discovery Home Screen', () => {
     expect(container.textContent).toContain('Samajavaragamana');
     expect(container.textContent).not.toContain('Blinding Lights');
 
-    // 4. Click Shah Rukh Khan directly in the hero -> selects Hindi & updates dynamically to Hindi songs
+    // 4. Click Anuv Jain directly in the hero -> selects Hindi & updates dynamically to Hindi songs
     await act(async () => {
       (container.querySelector('[data-hero-actor="hindi"]') as HTMLButtonElement).click();
     });

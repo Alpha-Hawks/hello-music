@@ -35,6 +35,19 @@ async function detect(): Promise<DetectedExtension | null> {
   return (await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 4000 })) ?? known;
 }
 
+/** Resolves the extension or local bridge once on demand (used before failing playback on startup). */
+export async function ensureExtension(): Promise<DetectedExtension | null> {
+  const known = queryClient.getQueryData<DetectedExtension | null>(extensionQueryKey);
+  if (known) return known;
+  return queryClient.fetchQuery({
+    queryKey: extensionQueryKey,
+    queryFn: detect,
+    staleTime: 30_000,
+    gcTime: Infinity,
+    retry: false,
+  });
+}
+
 /**
  * Whether the companion extension is installed (prompt §4.2: a `ping` on
  * startup). A miss is reported at once, so a visitor without the extension

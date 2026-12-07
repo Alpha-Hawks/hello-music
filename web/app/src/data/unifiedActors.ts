@@ -43,7 +43,7 @@ export interface UnifiedActorEntry {
  * The 8 iconic film-industry actors rendered as individually background-removed
  * transparent WebP cutouts inside ONE continuous dark OTT cinematic composition:
  * - Back row (z 11-13): Prosenjit Chatterjee (9%), Rajinikanth (29%), Tom Cruise (71%), Diljit Dosanjh (91%)
- * - Front row (z 21-24): Mohanlal (19%), Mahesh Babu (41%), Shah Rukh Khan (59%), Yash (81%)
+ * - Front row (z 21-24): Mohanlal (19%), Mahesh Babu (44%), Anuv Jain (57%), Yash (80%)
  */
 export const UNIFIED_ACTORS: readonly UnifiedActorEntry[] = [
   {
@@ -201,15 +201,15 @@ export const UNIFIED_ACTORS: readonly UnifiedActorEntry[] = [
   },
   {
     id: 'hindi',
-    actor: 'Shah Rukh Khan',
-    industry: 'Bollywood',
+    actor: 'Anuv Jain',
+    industry: 'Hindi Music',
     languageId: 'hindi',
     languageLabel: 'Hindi',
     nativeLabel: 'हिन्दी',
-    imageUrl: '/actors/cutouts/shah-rukh-khan.webp',
-    fallbackUrl: 'https://upload.wikimedia.org/wikipedia/commons/7/7e/Bollywood_star_Shah_Rukh_Khan_at_TED2017.jpg',
-    width: 750,
-    height: 929,
+    imageUrl: '/actors/cutouts/anuv-jain.webp',
+    fallbackUrl: '/actors/cutouts/anuv-jain.webp',
+    width: 526,
+    height: 569,
     stage: {
       leftPct: 57,
       bottomPct: 0,

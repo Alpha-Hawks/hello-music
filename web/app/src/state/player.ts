@@ -1,7 +1,7 @@
 import type { DetectedExtension } from '@hellomusic/shared/bridge';
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
-import { extensionQueryKey } from '@/extension/useExtension';
+import { ensureExtension, extensionQueryKey } from '@/extension/useExtension';
 import { artworkAtPixels, bestTrackArtwork } from '@/lib/artwork';
 import { queryClient } from '@/lib/queryClient';
 import { extendStation } from '@/playback/queue/builder';
@@ -745,6 +745,14 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
   cancelCrossfade();
   const token = ++loadToken;
 
+  usePlayer.setState({ index: at, nowPlaying: hintOf(entry.track), status: 'loading', error: null });
+  updateMediaSession(usePlayer.getState().nowPlaying);
+
+  if (!extensionReady()) {
+    await ensureExtension().catch(() => null);
+    if (token !== loadToken) return;
+  }
+
   if (!extensionReady()) {
     usePlayer.setState({
       index: at,
@@ -754,9 +762,6 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
     });
     return;
   }
-
-  usePlayer.setState({ index: at, nowPlaying: hintOf(entry.track), status: 'loading', error: null });
-  updateMediaSession(usePlayer.getState().nowPlaying);
   try {
     const all = await getDecks();
     const deck = all[active]!;
