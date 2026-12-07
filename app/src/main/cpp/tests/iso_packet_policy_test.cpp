@@ -6,12 +6,12 @@
 #include <cstddef>
 #include <iostream>
 
-using bitchord::usb::IsoPacketView;
-using bitchord::usb::packetCompleted;
-using bitchord::usb::packetMusicBytes;
-using bitchord::usb::packetShort;
-using bitchord::usb::packetUnsentLength;
-using bitchord::usb::packetUnsentOffset;
+using hellomusic::usb::IsoPacketView;
+using hellomusic::usb::packetCompleted;
+using hellomusic::usb::packetMusicBytes;
+using hellomusic::usb::packetShort;
+using hellomusic::usb::packetUnsentLength;
+using hellomusic::usb::packetUnsentOffset;
 
 // Sums packetMusicBytes over one transfer, the way the transport does.
 static std::size_t transferMusicBytes(const IsoPacketView *packets, int count, std::size_t musicBytes) {

@@ -1,3 +1,4 @@
+import { Disc3, Video } from 'lucide-react';
 import { useState } from 'react';
 import {
   BackwardIcon,
@@ -15,6 +16,7 @@ import { FavoriteButton } from '@/components/music/FavoriteButton';
 import { TrackMenu } from '@/components/music/TrackMenu';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
+import { setVideoMode, useCanShowVideo, useVideoMode } from '@/state/video';
 import { Lcd } from './Lcd';
 import { fadeForVolume, VolumeControl } from './VolumeControl';
 
@@ -30,8 +32,11 @@ const fading = `${action} ${fadeForVolume}`;
 export function PlayerBar() {
   const sidePanel = useUi((s) => s.sidePanel);
   const toggleSidePanel = useUi((s) => s.toggleSidePanel);
+  const setFullScreen = useUi((s) => s.setFullScreen);
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
   const videoId = usePlayer((s) => s.nowPlaying?.videoId ?? null);
+  const canShowVideo = useCanShowVideo(videoId);
+  const videoMode = useVideoMode();
   // The queue's entry for what's playing: the track menu needs the full track.
   const track = usePlayer((s) => {
     const entry = s.queue[s.index]?.track;
@@ -98,6 +103,25 @@ export function PlayerBar() {
           <button className={fading} aria-label="Lyrics" aria-pressed={sidePanel === 'lyrics'} onClick={() => toggleSidePanel('lyrics')}>
             {sidePanel === 'lyrics' ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
           </button>
+          {canShowVideo && (
+            <button
+              className={fading}
+              aria-label={videoMode === 'video' ? 'Show Album Art' : 'Convert to Video'}
+              title={videoMode === 'video' ? 'Show Album Art' : 'Convert to Video'}
+              aria-pressed={videoMode === 'video'}
+              data-video-toggle
+              onClick={() => {
+                if (videoMode === 'video') {
+                  setVideoMode('artwork');
+                } else {
+                  setVideoMode('video');
+                  setFullScreen(true);
+                }
+              }}
+            >
+              {videoMode === 'video' ? <Disc3 size={17} /> : <Video size={17} />}
+            </button>
+          )}
           <button
             className={fading}
             aria-label="Up Next"

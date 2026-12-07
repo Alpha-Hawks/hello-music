@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KabirSinghBhatia/BitChord/backend/releases"
+	"github.com/dinesh-netha/hello-music/backend/releases"
 )
 
 // Hello Music's update channel. Public: the newest release per platform, as a

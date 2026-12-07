@@ -1,38 +1,64 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
-import { Shelves, TrackShelf } from '@/components/music/ShelfView';
+import { CinematicActorsHero } from '@/components/music/CinematicActorsHero';
+import { SongDiscoveryShelf } from '@/components/music/SongDiscoveryShelf';
+import { UnifiedCinematicLanguageSelector } from '@/components/music/UnifiedCinematicLanguageSelector';
 import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
-import { useHome, useLibrary, useYouTubeReady } from '@/data/music/queries';
+import {
+  extractIndividualSongsFromShelves,
+  mergeRecentlyPlayed,
+  partitionMixedHomeSongs,
+  totalSongsInSections,
+} from '@/data/music/languageDiscovery';
+import { useHome, useLanguageDiscovery, useLibrary, useYouTubeReady } from '@/data/music/queries';
 import type { Track } from '@/data/music/types';
-import { HomeSkeleton } from '@/skeletons/PageSkeletons';
 import { ShelfSkeleton } from '@/skeletons/ShelfSkeleton';
+import { formatSelectedLanguages, useLanguage } from '@/state/language';
+import { useRecentTracks } from '@/state/recentTracks';
 
 const RECENT_TITLE = 'Recently Played';
 const RECENT_LIMIT = 20;
-const RECENT_SOURCE = { title: RECENT_TITLE, type: 'home' as const };
+const MIN_HOME_SONGS_BEFORE_SUPPLEMENT = 16;
 
-/**
- * The account's listening history, newest first, one row per song
- * (YtMusicRepository.recentlyPlayed): the first 20, signed in only. The same
- * query as Library's Recently Played, so either page warms the other.
- */
 function useRecentlyPlayed(): Track[] {
   const history = useLibrary('recent');
-  const first = history.data?.pages[0]?.data.tracks ?? [];
-  const seen = new Set<string>();
-  return first.filter((t) => !seen.has(t.videoId) && seen.add(t.videoId)).slice(0, RECENT_LIMIT);
+  const localRecent = useRecentTracks((s) => s.tracks);
+  const ytRecent = history.data?.pages[0]?.data.tracks ?? [];
+  return useMemo(() => mergeRecentlyPlayed(localRecent, ytRecent, RECENT_LIMIT), [localRecent, ytRecent]);
 }
 
-/** YouTube Music's home feed, as Apple's Home: shelf after shelf, more as you scroll. */
+/**
+ * Cinematic OTT-style song-first Home discovery screen:
+ * - Deep dark cinematic hero featuring all 8 iconic film-industry actors as isolated
+ *   transparent WebP cutouts with subtle animation and integrated minimal language pills.
+ * - Individual playable song cards organized into Made for You, Trending Songs,
+ *   Recently Played, Popular Right Now, and Discover More — never album collections.
+ */
 export default function HomePage() {
   const { missing } = useYouTubeReady();
+  const [exploreOpen, setExploreOpen] = useState(false);
+  const selected = useLanguage((s) => s.selected);
+  const resetToAll = useLanguage((s) => s.resetToAll);
+
+  const isAllLanguages = selected.length === 0 || (selected.length === 1 && selected[0] === 'all');
+  const languageLabel = formatSelectedLanguages(selected);
+
   const home = useHome();
   const recent = useRecentlyPlayed();
+
+  const mixedHomeSongs = useMemo(() => {
+    const shelves = home.data?.pages.flatMap((page) => page.data) ?? [];
+    return extractIndividualSongsFromShelves(shelves);
+  }, [home.data]);
+
+  const needsAllSupplement = isAllLanguages && !!home.data && mixedHomeSongs.length < MIN_HOME_SONGS_BEFORE_SUPPLEMENT;
+  const languageFeed = useLanguageDiscovery(selected, !isAllLanguages || needsAllSupplement);
+
   const sentinel = useRef<HTMLDivElement>(null);
 
-  // Loads the next shelves before the bottom comes into view; after a failed
-  // page it waits for Try Again rather than retrying on every scroll.
+  // In All Languages mode, continue loading additional Home pages to grow Discover More with individual songs.
   useEffect(() => {
+    if (!isAllLanguages) return;
     const el = sentinel.current;
     if (!el || !home.hasNextPage || home.isFetchNextPageError) return;
     const observer = new IntersectionObserver(
@@ -43,7 +69,15 @@ export default function HomePage() {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [home.hasNextPage, home.isFetchingNextPage, home.isFetchNextPageError, home.fetchNextPage]);
+  }, [isAllLanguages, home.hasNextPage, home.isFetchingNextPage, home.isFetchNextPageError, home.fetchNextPage]);
+
+  const sections = useMemo(() => {
+    if (!isAllLanguages) {
+      return languageFeed.data ?? null;
+    }
+    if (!home.data) return null;
+    return partitionMixedHomeSongs(mixedHomeSongs, needsAllSupplement ? languageFeed.data : null);
+  }, [isAllLanguages, languageFeed.data, home.data, mixedHomeSongs, needsAllSupplement]);
 
   if (missing) {
     return (
@@ -53,29 +87,117 @@ export default function HomePage() {
       </>
     );
   }
-  // Only a failed first page replaces the feed; a later one is shown under it.
-  if (home.isError && !home.data) {
-    return (
-      <>
-        <PageHeader title="Home" />
-        <LoadError error={home.error} onRetry={() => void home.refetch()} />
-      </>
-    );
-  }
-  if (!home.data) return <HomeSkeleton />;
 
-  // YouTube's feed can carry its own, older Recently Played; the history wins, as on the phone.
-  const shelves = home.data.pages
-    .flatMap((page) => page.data)
-    .filter((shelf) => !(recent.length > 0 && shelf.title.trim().toLowerCase() === RECENT_TITLE.toLowerCase()));
+  const isLoading = isAllLanguages
+    ? !home.data || (needsAllSupplement && languageFeed.isLoading && mixedHomeSongs.length === 0)
+    : languageFeed.isLoading && !languageFeed.data;
+
+  const activeError = isAllLanguages ? (home.isError && !home.data ? home.error : null) : languageFeed.isError && !languageFeed.data ? languageFeed.error : null;
+
+  const retryActive = () => {
+    if (isAllLanguages) void home.refetch();
+    else void languageFeed.refetch();
+  };
+
+  const hasSongs = totalSongsInSections(sections) > 0;
+  const sourceTitle = languageLabel ? `${languageLabel} Discovery` : 'Home';
+
   return (
     <>
-      <PageHeader title="Home" />
-      {recent.length > 0 && <TrackShelf title={RECENT_TITLE} to="/library/recent" tracks={recent} source={RECENT_SOURCE} />}
-      <Shelves shelves={shelves} />
-      <div ref={sentinel} />
-      {home.isFetchingNextPage && <ShelfSkeleton kind="square" />}
-      {home.isFetchNextPageError && <LoadMoreError onRetry={() => void home.fetchNextPage()} />}
+      <CinematicActorsHero onOpenExplorer={() => setExploreOpen(true)} />
+      <UnifiedCinematicLanguageSelector open={exploreOpen} onClose={() => setExploreOpen(false)} />
+
+      {activeError ? (
+        <LoadError error={activeError} onRetry={retryActive} />
+      ) : isLoading ? (
+        <>
+          <ShelfSkeleton kind="square" />
+          <ShelfSkeleton kind="square" />
+        </>
+      ) : !hasSongs && recent.length === 0 ? (
+        <section
+          className="mx-(--body-gutter) my-8 flex flex-col items-start gap-3 rounded-[16px] border border-divider bg-shelf p-6 max-sm:mx-4"
+          data-empty-language-state
+        >
+          <h2 className="type-title-3-emphasized text-primary">
+            {languageLabel ? `No ${languageLabel} songs found right now` : 'No songs available right now'}
+          </h2>
+          <p className="max-w-lg type-body text-secondary">
+            {languageLabel
+              ? `We couldn't find enough ${languageLabel} songs from your music library right now. Try refreshing or switching back to All Languages.`
+              : 'Try refreshing your Home feed to load fresh song recommendations.'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-full bg-key px-4 py-1.5 type-[600_13px/18px] text-white transition-opacity hover:opacity-90"
+              onClick={retryActive}
+            >
+              Try Again
+            </button>
+            {languageLabel && (
+              <button
+                type="button"
+                className="rounded-full bg-quinary px-4 py-1.5 type-[600_13px/18px] text-primary transition-colors hover:bg-quaternary"
+                onClick={resetToAll}
+              >
+                Show All Languages
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <div className="transition-opacity duration-200" data-home-discovery-feed>
+          {sections && sections.madeForYou.length > 0 && (
+            <SongDiscoveryShelf
+              title="Made for You"
+              subtitle={languageLabel}
+              tracks={sections.madeForYou}
+              source={{ title: `Made for You${languageLabel ? ` • ${languageLabel}` : ''}`, type: 'home' }}
+            />
+          )}
+
+          {sections && sections.trending.length > 0 && (
+            <SongDiscoveryShelf
+              title="Trending Songs"
+              subtitle={languageLabel}
+              tracks={sections.trending}
+              source={{ title: `Trending Songs${languageLabel ? ` • ${languageLabel}` : ''}`, type: 'home' }}
+            />
+          )}
+
+          {recent.length > 0 && (
+            <SongDiscoveryShelf
+              title={RECENT_TITLE}
+              to="/library/recent"
+              tracks={recent}
+              source={{ title: RECENT_TITLE, type: 'home' }}
+            />
+          )}
+
+          {sections && sections.popular.length > 0 && (
+            <SongDiscoveryShelf
+              title="Popular Right Now"
+              subtitle={languageLabel}
+              tracks={sections.popular}
+              source={{ title: `Popular Right Now${languageLabel ? ` • ${languageLabel}` : ''}`, type: 'home' }}
+            />
+          )}
+
+          {sections && sections.discover.length > 0 && (
+            <SongDiscoveryShelf
+              title="Discover More"
+              subtitle={languageLabel}
+              tracks={sections.discover}
+              source={{ title: sourceTitle, type: 'home' }}
+            />
+          )}
+        </div>
+      )}
+
+      {isAllLanguages && <div ref={sentinel} />}
+      {isAllLanguages && home.isFetchingNextPage && <ShelfSkeleton kind="square" />}
+      {isAllLanguages && home.isFetchNextPageError && <LoadMoreError onRetry={() => void home.fetchNextPage()} />}
     </>
   );
 }

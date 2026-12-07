@@ -7,7 +7,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
  * Read by the inline script in index.html as well, which sets data-theme
  * before first paint so a forced theme never flashes the system one.
  */
-const KEY = 'bitchord:theme';
+const KEY = 'hellomusic:theme';
 
 const system = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 

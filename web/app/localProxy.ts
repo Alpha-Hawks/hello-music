@@ -278,7 +278,7 @@ function middleware(): Connect.NextHandleFunction {
 
 export function localProxy(): Plugin {
   return {
-    name: 'bitchord-local-proxy',
+    name: 'hellomusic-local-proxy',
     configureServer(server) {
       server.middlewares.use(middleware());
     },

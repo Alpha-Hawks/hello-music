@@ -12,6 +12,33 @@
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import './tokens.css' layer(base);
 
+/* Typed color properties for DynamicAlbumBackground so multi-layer radial gradients crossfade smoothly without restarting animations. */
+@property --dab-base {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(16 16 22);
+}
+@property --dab-dom {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(68 68 82);
+}
+@property --dab-sec {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(46 48 60);
+}
+@property --dab-acc {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(104 106 126);
+}
+@property --dab-shd {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(10 10 14);
+}
+
 /* Tailwind's hover: is (hover: hover)-gated; the design's hovers aren't. */
 @custom-variant hover (&:hover);
 
@@ -218,7 +245,12 @@
   backdrop-filter: var(--glassMaterialBackdropFilter);
 }
 
-/* The player pill's glass: blurred fill and drop shadow (::before), 0.5px inner stroke (::after). */
+/*
+ * Bottom mini-player pill: neutral iOS Liquid Glass / White Frosted Glass capsule.
+ * Intentionally independent from DynamicAlbumBackground — never inherits song colors.
+ * ::before renders the translucent frosted backdrop + outer depth shadow;
+ * ::after adds the soft upper glass specular sheen and crisp thin rim highlight.
+ */
 @utility glass-pill {
   isolation: isolate;
 
@@ -233,19 +265,92 @@
 
   &::before {
     z-index: -1;
-    background-color: var(--glassMaterialBackground);
-    backdrop-filter: saturate(2.2) blur(16px);
-    box-shadow: 0 10px 40px var(--glassMaterialShadowColor);
+    background: var(--miniPlayerGlassBg);
+    -webkit-backdrop-filter: var(--miniPlayerGlassBlur);
+    backdrop-filter: var(--miniPlayerGlassBlur);
+    box-shadow:
+      var(--miniPlayerGlassShadow),
+      0 0 0 0.75px var(--miniPlayerGlassOuterStroke);
   }
 
   &::after {
+    background: var(--miniPlayerGlassHighlight);
     box-shadow:
-      inset 0.5px 0.5px 0 var(--glassMaterialInnerStroke),
-      inset 0.5px -0.5px 0 var(--glassMaterialInnerStroke),
-      inset -0.5px 0.5px 0 var(--glassMaterialInnerStroke),
-      inset -0.5px -0.5px 0 var(--glassMaterialInnerStroke);
-    opacity: var(--glassMaterialInnerStrokeAlpha);
+      inset 0 1px 0.5px var(--miniPlayerGlassBorder),
+      inset 0 -0.5px 0.5px rgb(0 0 0 / 0.05),
+      inset 0.5px 0 0.5px var(--miniPlayerGlassBorder),
+      inset -0.5px 0 0.5px var(--miniPlayerGlassBorder);
   }
+}
+
+/* Clean borderless text language buttons matching Lyrics / Song Info controls (no circles or pill borders). */
+.ott-lang-pill {
+  border: none;
+  background: transparent;
+  transition:
+    background-color 0.15s ease-in,
+    color 0.15s ease-in,
+    transform 0.15s ease-in;
+}
+
+.ott-lang-pill::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  opacity: 0;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+}
+
+.ott-lang-pill:active {
+  transform: scale(0.95);
+}
+
+.ott-lang-pill--dark {
+  color: rgb(255 255 255 / 0.56);
+}
+
+.ott-lang-pill--dark:hover,
+.ott-lang-pill--dark:focus-visible {
+  background: rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.96);
+  outline: none;
+}
+
+.ott-lang-pill--dark[data-active='true'] {
+  color: #ffffff;
+}
+
+.ott-lang-pill--dark[data-active='true']::after {
+  transform: scaleX(1);
+  opacity: 0.95;
+}
+
+.ott-lang-pill--adaptive {
+  color: var(--systemSecondary);
+}
+
+.ott-lang-pill--adaptive:hover,
+.ott-lang-pill--adaptive:focus-visible {
+  background: var(--systemQuinary);
+  color: var(--systemPrimary);
+  outline: none;
+}
+
+.ott-lang-pill--adaptive[data-active='true'] {
+  color: var(--systemPrimary);
+}
+
+.ott-lang-pill--adaptive[data-active='true']::after {
+  transform: scaleX(1);
+  opacity: 0.9;
 }
 
 /* Artwork's 0.5px inner stroke (report §1, "Inner stroke"), Apple's "has-borders". */
@@ -286,7 +391,7 @@
  * system fonts. Its own family name, so a copy installed on a Mac can't stand in.
  */
 @font-face {
-  font-family: 'BitChord SF Pro Display';
+  font-family: 'HelloMusic SF Pro Display';
   src: url('../assets/fonts/sf-pro-display-regular.woff2') format('woff2');
   font-weight: 400;
   font-display: block;
@@ -295,7 +400,7 @@
 }
 
 @font-face {
-  font-family: 'BitChord SF Pro Display';
+  font-family: 'HelloMusic SF Pro Display';
   src: url('../assets/fonts/sf-pro-display-bold.woff2') format('woff2');
   font-weight: 700;
   font-display: block;
@@ -400,5 +505,369 @@
       scroll-behavior: auto !important;
       transition-duration: 0.01ms !important;
     }
+
+    .dab-layer {
+      animation-play-state: paused !important;
+    }
+  }
+}
+
+/* DynamicAlbumBackground continuous organic morphing radial-glow motion and palette transitions */
+.dab-root {
+  background-color: var(--dab-base, rgb(16 16 22));
+  contain: strict;
+  transition:
+    --dab-base 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-dom 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-sec 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-acc 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-shd 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 1.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dab-layer {
+  will-change: transform, opacity;
+  transform-origin: center center;
+}
+
+.dab-root[data-paused='true'] .dab-layer {
+  animation-play-state: paused;
+}
+
+@keyframes dab-morph-1 {
+  0% {
+    transform: translate3d(-16%, -10%, 0) scale(1.04, 0.92) rotate(0deg);
+    opacity: 0.84;
+  }
+  28% {
+    transform: translate3d(14%, 8%, 0) scale(1.24, 0.9) rotate(14deg);
+    opacity: 1;
+  }
+  58% {
+    transform: translate3d(4%, 18%, 0) scale(0.92, 1.24) rotate(-8deg);
+    opacity: 0.88;
+  }
+  82% {
+    transform: translate3d(-12%, 4%, 0) scale(1.16, 1.06) rotate(-15deg);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(-16%, -10%, 0) scale(1.04, 0.92) rotate(0deg);
+    opacity: 0.84;
+  }
+}
+
+@keyframes dab-morph-2 {
+  0% {
+    transform: translate3d(16%, 12%, 0) scale(1.1, 0.94) rotate(0deg);
+    opacity: 0.82;
+  }
+  32% {
+    transform: translate3d(-16%, -8%, 0) scale(0.9, 1.22) rotate(-18deg);
+    opacity: 1;
+  }
+  65% {
+    transform: translate3d(8%, -16%, 0) scale(1.26, 0.9) rotate(12deg);
+    opacity: 0.84;
+  }
+  100% {
+    transform: translate3d(16%, 12%, 0) scale(1.1, 0.94) rotate(0deg);
+    opacity: 0.82;
+  }
+}
+
+@keyframes dab-morph-3 {
+  0% {
+    transform: translate3d(10%, -14%, 0) scale(0.88, 1.14) rotate(0deg);
+    opacity: 0.62;
+  }
+  35% {
+    transform: translate3d(-18%, 12%, 0) scale(1.28, 0.92) rotate(20deg);
+    opacity: 0.94;
+  }
+  70% {
+    transform: translate3d(16%, 10%, 0) scale(0.96, 1.26) rotate(-14deg);
+    opacity: 0.76;
+  }
+  100% {
+    transform: translate3d(10%, -14%, 0) scale(0.88, 1.14) rotate(0deg);
+    opacity: 0.62;
+  }
+}
+
+@keyframes dab-morph-4 {
+  0% {
+    transform: translate3d(-12%, 14%, 0) scale(1.14, 0.9) rotate(-8deg);
+    opacity: 0.74;
+  }
+  42% {
+    transform: translate3d(14%, -12%, 0) scale(0.94, 1.22) rotate(24deg);
+    opacity: 0.96;
+  }
+  74% {
+    transform: translate3d(-6%, -10%, 0) scale(1.22, 0.98) rotate(-18deg);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(-12%, 14%, 0) scale(1.14, 0.9) rotate(-8deg);
+    opacity: 0.74;
+  }
+}
+
+@keyframes dab-morph-5 {
+  0% {
+    transform: translate3d(-14%, 8%, 0) scale(1.06, 0.96) rotate(0deg);
+    opacity: 0.8;
+  }
+  48% {
+    transform: translate3d(15%, -6%, 0) scale(1.2, 1.1) rotate(-12deg);
+    opacity: 0.98;
+  }
+  100% {
+    transform: translate3d(-14%, 8%, 0) scale(1.06, 0.96) rotate(0deg);
+    opacity: 0.8;
+  }
+}
+
+@keyframes dab-morph-6 {
+  0% {
+    transform: translate3d(6%, 4%, 0) scale(1.02, 0.96) rotate(0deg);
+    opacity: 0.68;
+  }
+  50% {
+    transform: translate3d(-12%, -10%, 0) scale(1.18, 0.88) rotate(14deg);
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(6%, 4%, 0) scale(1.02, 0.96) rotate(0deg);
+    opacity: 0.68;
+  }
+}
+
+/* CinematicLanguageSelector spotlight reveal, slow Ken Burns breathing, and title animations */
+@keyframes cls-ken-burns {
+  0% {
+    transform: scale(1.01) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.065) translate3d(0, -1.2%, 0);
+  }
+  100% {
+    transform: scale(1.01) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cls-title-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cls-ensemble-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.cls-ken-burns {
+  animation: cls-ken-burns 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cls-title-reveal {
+  animation: cls-title-reveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cls-ensemble-in {
+  animation: cls-ensemble-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cls-panel {
+  transition:
+    flex-grow 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.55s ease,
+    opacity 0.55s ease;
+}
+
+.cls-panel-img {
+  transition:
+    filter 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.65s ease;
+  will-change: transform, filter, opacity;
+}
+
+.cls-panel[data-selected='false'] .cls-panel-img {
+  filter: brightness(0.22) grayscale(0.95) contrast(1.08);
+  transform: scale(1.02);
+}
+
+.cls-panel[data-selected='false']:hover .cls-panel-img {
+  filter: brightness(0.55) grayscale(0.45) contrast(1.04);
+  transform: scale(1.05);
+}
+
+.cls-panel[data-selected='true'] .cls-panel-img {
+  filter: brightness(1.08) saturate(1.12) grayscale(0) contrast(1.03);
+  transform: scale(1.07);
+}
+
+/* UnifiedCinematicLanguageSelector — ONE continuous multi-actor scene with exclusive spotlight illumination */
+.ucls-actor-layer {
+  transition:
+    filter 0.78s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.78s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.78s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, filter, opacity;
+}
+
+/* Initial state (nothing selected yet): all 8 actors rest in dramatic dark monochrome silhouette */
+.ucls-actor-layer[data-state='idle'] {
+  filter: brightness(0.22) grayscale(0.96) contrast(1.18);
+  opacity: 0.82;
+}
+
+.ucls-actor-layer[data-state='idle']:hover,
+.ucls-actor-layer[data-state='idle']:focus-visible {
+  filter: brightness(0.58) grayscale(0.32) contrast(1.08);
+  opacity: 0.96;
+}
+
+/* Dimmed state (another actor is selected): near-black silhouette in the exact same position */
+.ucls-actor-layer[data-state='dimmed'] {
+  filter: brightness(0.11) grayscale(1) contrast(1.28);
+  opacity: 0.56;
+}
+
+.ucls-actor-layer[data-state='dimmed']:hover,
+.ucls-actor-layer[data-state='dimmed']:focus-visible {
+  filter: brightness(0.42) grayscale(0.55) contrast(1.12);
+  opacity: 0.84;
+}
+
+/* Illuminated state (ONLY the ONE active actor): 100% full color, vivid brightness, rim spotlight glow */
+.ucls-actor-layer[data-state='illuminated'] {
+  filter: brightness(1.08) saturate(1.14) grayscale(0) contrast(1.04)
+    drop-shadow(0 0 28px rgb(var(--ucls-glow, 255 255 255) / 0.52));
+  opacity: 1;
+}
+
+/* Home Cinematic OTT Actors Hero — isolated transparent actor cutouts with GPU animations */
+@keyframes ott-actor-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ott-actor-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+.ott-actor-enter {
+  animation: ott-actor-enter 0.85s cubic-bezier(0.22, 1, 0.36, 1) var(--ott-delay, 0ms) both;
+}
+
+.ott-actor-float {
+  animation: ott-actor-float var(--ott-float-dur, 12s) ease-in-out var(--ott-delay, 0ms) infinite;
+  will-change: transform;
+}
+
+.ott-actor-cutout {
+  transition:
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, filter, opacity;
+}
+
+/* All Languages mode: cohesive OTT ensemble lighting across all 8 isolated actors */
+.ott-actor-cutout[data-actor-state='ensemble'] {
+  filter: brightness(0.9) contrast(1.06) saturate(0.88) drop-shadow(0 12px 24px rgb(0 0 0 / 0.72));
+  opacity: 0.94;
+}
+
+.ott-actor-cutout[data-actor-state='ensemble']:hover,
+.ott-actor-cutout[data-actor-state='ensemble']:focus-visible {
+  filter: brightness(1.08) contrast(1.04) saturate(1.1)
+    drop-shadow(0 0 22px rgb(var(--ott-glow, 255 255 255) / 0.44))
+    drop-shadow(0 14px 26px rgb(0 0 0 / 0.78));
+  opacity: 1;
+}
+
+/* Specific language selected: emphasize corresponding actor in rich natural color & rim light */
+.ott-actor-cutout[data-actor-state='illuminated'] {
+  filter: brightness(1.08) contrast(1.04) saturate(1.12)
+    drop-shadow(0 0 26px rgb(var(--ott-glow, 255 255 255) / 0.5))
+    drop-shadow(0 16px 28px rgb(0 0 0 / 0.82));
+  opacity: 1;
+}
+
+/* Non-selected actors remain subtly visible in moody cool monochrome silhouette (matching OTT reference) */
+.ott-actor-cutout[data-actor-state='dimmed'] {
+  filter: brightness(0.32) grayscale(0.92) contrast(1.14) drop-shadow(0 10px 22px rgb(0 0 0 / 0.8));
+  opacity: 0.66;
+}
+
+.ott-actor-cutout[data-actor-state='dimmed']:hover,
+.ott-actor-cutout[data-actor-state='dimmed']:focus-visible {
+  filter: brightness(0.68) grayscale(0.35) contrast(1.06) drop-shadow(0 12px 24px rgb(0 0 0 / 0.75));
+  opacity: 0.9;
+}
+
+.ott-spotlight-glow {
+  transition:
+    left 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.7s ease,
+    background 0.8s ease;
+  will-change: left, top, opacity;
+}
+
+.ucls-spotlight-beam {
+  transition:
+    left 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.7s ease,
+    background 0.8s ease;
+  will-change: left, top, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cls-ken-burns,
+  .cls-title-reveal,
+  .cls-ensemble-in,
+  .ott-actor-enter,
+  .ott-actor-float {
+    animation: none !important;
+  }
+
+  .ucls-actor-layer,
+  .ucls-spotlight-beam,
+  .ott-actor-cutout,
+  .ott-spotlight-glow {
+    transition-duration: 0.15s !important;
   }
 }

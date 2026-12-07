@@ -17,6 +17,16 @@ import {
   type ResolvedPlayer,
 } from './resolver';
 import { ShakaPlayerAdapter } from './ShakaPlayerAdapter';
+import {
+  chooseOptimalCodecLadder,
+  detectCodecFamily,
+  normalizeSourceFps,
+  standardQualityTier,
+  type CodecFamily,
+  type DeviceVideoCapabilities,
+  type StandardQualityTier,
+  type VideoRenditionInfo,
+} from './videoPerformance';
 
 /** What the engine knows about the track it loaded. */
 export interface LoadedTrack {
@@ -46,14 +56,23 @@ export interface StreamStats {
   mode: 'direct' | 'SABR';
 }
 
-/** A music video's picture: a video-only DASH manifest over the same response's direct URLs. */
-export interface VideoStream {
+export interface AvailableVideo {
   videoId: string;
-  manifest: string;
   /** Width over height of the largest rendition, e.g. 16/9. */
   aspect: number;
-  /** Every height the response offers, largest first: what the quality switcher lists. */
-  heights: number[];
+  /** Every standard quality tier the video offers (360..2160), largest first. */
+  heights: StandardQualityTier[];
+  /** Highest native source frame rate offered by the video (never artificially upscaled). */
+  maxFps: number;
+}
+
+/** A music video's picture: a video-only DASH manifest over the same response's direct URLs. */
+export interface VideoStream extends AvailableVideo {
+  manifest: string;
+  /** Unified hardware-optimal codec family packaged in this adaptive manifest. */
+  codecFamily: CodecFamily | null;
+  /** Parsed renditions across all available tiers (tier, native fps, bitrate, codec). */
+  renditions: VideoRenditionInfo[];
 }
 
 /**
@@ -92,6 +111,8 @@ export class YouTubeEngine {
   private current: { videoId: string; client: PlayerClientName; signed: boolean } | null = null;
   /** The response the playing track streams from, when it has direct URLs; the video picture comes from it too. */
   private direct: ResolvedPlayer | null = null;
+  /** Short-lived cache of resolved external music videos discovered for audio-only tracks. */
+  private videoResolvedCache = new Map<string, ResolvedPlayer>();
   private preferredCodecs: string[];
 
   /** Raised when a track can't be played at all, after every fallback. */
@@ -311,28 +332,167 @@ export class YouTubeEngine {
    * ladder stops at 1080p, so 1440p and 2160p are only reachable with the
    * manifest cut down to them.
    */
-  async videoStream(height: number | null = null): Promise<VideoStream | null> {
-    const resolved = this.direct;
-    if (!resolved) return null;
-    const { videoId, client, info } = resolved;
+  private inspectVideoFormats(info: YT.VideoInfo): {
+    aspect: number;
+    heights: StandardQualityTier[];
+    maxFps: number;
+    renditions: VideoRenditionInfo[];
+  } | null {
     const pictures = (info.streaming_data?.adaptive_formats ?? []).filter(
       (f) => f.has_video && !f.has_audio && f.width && f.height && (f.url || f.signature_cipher || f.cipher),
     );
-    const largest = pictures.sort((a, b) => b.width! * b.height! - a.width! * a.height!)[0];
+    const largest = [...pictures].sort((a, b) => b.width! * b.height! - a.width! * a.height!)[0];
     if (!largest || largest.width! / largest.height! < MIN_VIDEO_ASPECT) return null;
-    const heights = [...new Set(pictures.map((f) => f.height!))].sort((a, b) => b - a);
-    const wanted = height !== null && heights.includes(height) ? height : null;
+
+    const renditions: VideoRenditionInfo[] = [];
+    for (const f of pictures) {
+      const tier = standardQualityTier(f.width!, f.height!);
+      if (!tier) continue;
+      const mime = f.mime_type ?? '';
+      const codecFamily = detectCodecFamily(mime) ?? 'avc1';
+      renditions.push({
+        tier,
+        width: f.width!,
+        height: f.height!,
+        fps: normalizeSourceFps(f.fps),
+        bitrate: f.bitrate ?? 0,
+        codec: mime,
+        codecFamily,
+      });
+    }
+    if (!renditions.length) return null;
+
+    const heights = [...new Set(renditions.map((r) => r.tier))].sort((a, b) => b - a);
+    const maxFps = Math.max(...renditions.map((r) => r.fps), 24);
+    return { aspect: largest.width! / largest.height!, heights, maxFps, renditions };
+  }
+
+  /**
+   * Synchronously reports whether the currently loaded track has a playable
+   * widescreen music video, without minting PoTokens or starting a video stream.
+   */
+  availableVideo(): AvailableVideo | null {
+    const resolved = this.direct;
+    if (!resolved) return null;
+    const parsed = this.inspectVideoFormats(resolved.info);
+    if (!parsed) return null;
+    return {
+      videoId: resolved.videoId,
+      aspect: parsed.aspect,
+      heights: parsed.heights,
+      maxFps: parsed.maxFps,
+    };
+  }
+
+  private async buildVideoStream(
+    resolved: ResolvedPlayer,
+    height: number | null = null,
+    capabilities: DeviceVideoCapabilities | null = null,
+  ): Promise<VideoStream | null> {
+    const { videoId, client, info } = resolved;
+    const parsed = this.inspectVideoFormats(info);
+    if (!parsed) return null;
+
+    const wantedTier =
+      height !== null && parsed.heights.includes(height as StandardQualityTier)
+        ? (height as StandardQualityTier)
+        : null;
+
+    // Select a single hardware-optimal codec ladder so Shaka can seamlessly ABR-switch
+    // across 360p -> 480p -> 720p -> 1080p -> 1440p -> 2160p in ONE manifest without reloading.
+    const chosenFamily = chooseOptimalCodecLadder(parsed.renditions, capabilities, wantedTier);
+    const ladderHasFormats =
+      chosenFamily !== null && parsed.renditions.some((r) => r.codecFamily === chosenFamily);
+
+    // Ensure Shaka's standard HTTP(S) fetch plugin stays registered as fallback for direct DASH video.
+    for (const scheme of ['http', 'https']) {
+      shaka.net.NetworkingEngine.registerScheme(
+        scheme,
+        shaka.net.HttpFetchPlugin.parse,
+        shaka.net.NetworkingEngine.PluginPriority.FALLBACK,
+      );
+    }
+
     const pot = usesWebPo(client) ? await botguard.mint(videoId) : undefined;
     const manifest = await info.toDash({
-      // YouTube.js drops the formats this returns true for.
-      format_filter: (format) => !format.has_video || format.has_audio || (wanted !== null && format.height !== wanted),
+      // YouTube.js drops formats this predicate returns true for.
+      format_filter: (format) => {
+        if (!format.has_video || format.has_audio || !format.width || !format.height) return true;
+        const tier = standardQualityTier(format.width, format.height);
+        if (!tier) return true;
+        if (ladderHasFormats && chosenFamily) {
+          const family = detectCodecFamily(format.mime_type) ?? 'avc1';
+          if (family !== chosenFamily) return true;
+        }
+        return false;
+      },
       url_transformer: (url) => {
         if (pot) url.searchParams.set('pot', pot);
         return url;
       },
       manifest_options: { include_thumbnails: false },
     });
-    return { videoId, manifest, aspect: largest.width! / largest.height!, heights };
+
+    return {
+      videoId,
+      manifest,
+      aspect: parsed.aspect,
+      heights: parsed.heights,
+      maxFps: parsed.maxFps,
+      codecFamily: chosenFamily,
+      renditions: parsed.renditions,
+    };
+  }
+
+  async videoStream(
+    height: number | null = null,
+    capabilities: DeviceVideoCapabilities | null = null,
+  ): Promise<VideoStream | null> {
+    if (!this.direct) return null;
+    return this.buildVideoStream(this.direct, height, capabilities);
+  }
+
+  /** Evicts a cached external video resolution (e.g. if Shaka fails to load an expired or deleted stream). */
+  invalidateVideoCache(targetVideoId: string): void {
+    this.videoResolvedCache.delete(targetVideoId);
+  }
+
+  /**
+   * Builds a video-only muted DASH stream for any verified YouTube music video ID
+   * (either the active track's own video or an official music video discovered for
+   * an audio-only song), without touching or interrupting audio playback.
+   */
+  async videoStreamForId(
+    targetVideoId: string,
+    height: number | null = null,
+    capabilities: DeviceVideoCapabilities | null = null,
+  ): Promise<VideoStream | null> {
+    if (this.direct?.videoId === targetVideoId) {
+      return this.buildVideoStream(this.direct, height, capabilities);
+    }
+    let resolved = this.videoResolvedCache.get(targetVideoId) ?? null;
+    if (!resolved) {
+      this.yt ??= await getInnertube();
+      try {
+        resolved = await resolvePlayer(this.yt, targetVideoId, new Set(), false);
+      } catch (error) {
+        if (error instanceof UnplayableError && error.ageGated && ytAuthSnapshot().signedIn) {
+          const signedYt = await getSignedInnertube();
+          resolved = await resolvePlayer(signedYt, targetVideoId, new Set(), true).catch(() => null);
+        } else {
+          resolved = null;
+        }
+      }
+      if (!resolved) return null;
+      this.videoResolvedCache.set(targetVideoId, resolved);
+      if (this.videoResolvedCache.size > 6) {
+        const oldest = this.videoResolvedCache.keys().next().value;
+        if (oldest !== undefined) this.videoResolvedCache.delete(oldest);
+      }
+    }
+    const stream = await this.buildVideoStream(resolved, height, capabilities);
+    if (!stream) this.videoResolvedCache.delete(targetVideoId);
+    return stream;
   }
 
   /** The SABR session: googlevideo's adapter in front of Shaka (Kira, googlevideo's example). */

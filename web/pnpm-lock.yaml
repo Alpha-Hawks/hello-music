@@ -168,7 +168,7 @@ importers:
 
   app:
     dependencies:
-      '@bitchord/shared':
+      '@hellomusic/shared':
         specifier: workspace:*
         version: link:../shared
       '@fontsource/sacramento':
@@ -262,7 +262,7 @@ importers:
 
   extension:
     dependencies:
-      '@bitchord/shared':
+      '@hellomusic/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:

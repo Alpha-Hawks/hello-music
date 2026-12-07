@@ -1,8 +1,8 @@
-import type { DetectedExtension } from '@bitchord/shared/bridge';
+import type { DetectedExtension } from '@hellomusic/shared/bridge';
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
 import { extensionQueryKey } from '@/extension/useExtension';
-import { artworkAtPixels } from '@/lib/artwork';
+import { artworkAtPixels, bestTrackArtwork } from '@/lib/artwork';
 import { queryClient } from '@/lib/queryClient';
 import { extendStation } from '@/playback/queue/builder';
 import {
@@ -21,6 +21,7 @@ import {
   type QueueSource,
 } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
+import { resetVideoForTrack } from '@/state/video';
 import type { LoadedTrack, StreamStats, YouTubeEngine } from '@/playback/youtube/engine';
 import type { AutomixGraph, AutoDJSnapshot } from '@/playback/automix';
 
@@ -106,7 +107,7 @@ interface PlayerState extends Settings {
 
 // ---- Settings, kept across visits ---------------------------------------------------
 
-const SETTINGS_KEY = 'bitchord:player';
+const SETTINGS_KEY = 'hellomusic:player';
 const DEFAULT_SETTINGS: Settings = {
   shuffle: false,
   repeat: 'off',
@@ -1028,29 +1029,69 @@ function maybeCrossfade() {
     });
 }
 
+const KNOWN_DISCOVERY_LANGUAGES = ['telugu', 'hindi', 'tamil', 'malayalam', 'kannada', 'punjabi', 'bengali', 'marathi', 'english'] as const;
+
+/** Extracts a single unambiguous language hint only when the queue source explicitly scopes to one language. */
+function extractSingleSourceLanguage(sourceTitle: string | undefined): string | null {
+  if (!sourceTitle) return null;
+  const matches = KNOWN_DISCOVERY_LANGUAGES.filter((lang) => new RegExp(`\\b${lang}\\b`, 'i').test(sourceTitle));
+  return matches.length === 1 ? matches[0]! : null;
+}
+
 function applyTrack(track: LoadedTrack, from?: Track) {
+  const artworkUrl = bestTrackArtwork(from?.thumbnail, track.thumbnails);
   const nowPlaying: NowPlaying = {
     videoId: track.videoId,
     // YouTube Music metadata (from the queue) beats the video's own title.
     title: from?.title || track.title,
     // Auto-generated YouTube channels are named "Artist - Topic".
     artist: (from && artistNames(from)) || track.author.replace(/ - Topic$/, ''),
-    artworkUrl: from?.thumbnail ?? track.thumbnails[0]?.url ?? null,
+    artworkUrl,
     durationSec: track.durationSec || from?.durationSec || 0,
     streamInfo: `${track.format} via ${track.client}`,
     stream: { ...track.stream, client: track.client },
   };
-  usePlayer.setState({ nowPlaying, error: null });
+  usePlayer.setState((s) => {
+    const entry = s.queue[s.index];
+    if (entry && entry.track.videoId === track.videoId && artworkUrl && entry.track.thumbnail !== artworkUrl) {
+      const queue = [...s.queue];
+      queue[s.index] = { ...entry, track: { ...entry.track, thumbnail: artworkUrl } };
+      return { nowPlaying, queue, error: null };
+    }
+    return { nowPlaying, error: null };
+  });
   updateMediaSession(nowPlaying);
-  followVideo();
+  const activeEntry = usePlayer.getState().queue[usePlayer.getState().index];
+  followVideo({
+    videoId: nowPlaying.videoId,
+    title: nowPlaying.title,
+    artist: nowPlaying.artist,
+    album: from?.album?.name ?? null,
+    durationSec: nowPlaying.durationSec || null,
+    language: extractSingleSourceLanguage(activeEntry?.source?.title),
+  });
 }
 
 /** A music video's picture follows the deck in front (playback/youtube/videoDeck.ts, loaded with the engine). */
-function followVideo() {
+function followVideo(meta: {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationSec: number | null;
+  language: string | null;
+}) {
   const deck = decks?.[active];
   if (!deck) return;
-  void import('@/playback/youtube/videoDeck').then((m) => m.followVideo(deck.engine, deck.audio));
+  void import('@/playback/youtube/videoDeck').then((m) => m.followVideo(deck.engine, deck.audio, meta));
 }
+
+// Always snap back to album-artwork mode immediately whenever the active track changes or stops.
+usePlayer.subscribe((state, previous) => {
+  if (state.nowPlaying?.videoId !== previous.nowPlaying?.videoId) {
+    resetVideoForTrack();
+  }
+});
 
 const endedListeners = new Set<() => void>();
 /** Called when the track in front plays to its end, before the queue moves on; a repeat-one loop included. */

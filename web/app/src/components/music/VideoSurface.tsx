@@ -1,14 +1,26 @@
-import { useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { claimVideoSurface, type VideoFit } from '@/state/video';
 
 /**
- * Where the playing music video shows (state/video.ts). While mounted it
- * holds the one <video> element, unless a surface mounted after it took it;
- * it also tells the player the picture is wanted: with no surface mounted, a
- * music video's picture isn't streamed at all.
+ * Hosts the single persistent GPU-composited <video> element (state/video.ts).
+ * Memoized with CSS layout/paint containment so opening/closing player controls
+ * never remounts the video element or triggers unnecessary repaints.
  */
-export function VideoSurface({ fit = 'cover', className }: { fit?: VideoFit; className?: string }) {
+export const VideoSurface = memo(function VideoSurface({
+  fit = 'cover',
+  className,
+}: {
+  fit?: VideoFit;
+  className?: string;
+}) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => claimVideoSurface(host.current!, fit), [fit]);
-  return <div ref={host} className={className} aria-hidden="true" />;
-}
+  return (
+    <div
+      ref={host}
+      className={className}
+      style={{ contain: 'layout paint' }}
+      aria-hidden="true"
+    />
+  );
+});

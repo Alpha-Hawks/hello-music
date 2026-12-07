@@ -7,7 +7,7 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import type { DetectedExtension } from '@bitchord/shared/bridge';
+import type { DetectedExtension } from '@hellomusic/shared/bridge';
 import { extensionQueryKey, useExtension } from '@/extension/useExtension';
 import { useYtAuth, ytAuthSnapshot } from '@/extension/useYtAuth';
 import { queryClient } from '@/lib/queryClient';
@@ -32,6 +32,8 @@ import {
   type Paged,
 } from './api';
 import { isLibrarySection, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
+import { fetchLanguageDiscovery } from './languageDiscovery';
+import type { LanguageId } from '@/state/language';
 import type { AlbumPage, BrowseLink, BrowsePage, HeaderInfo, PlaylistPage, Shelf, Track } from './types';
 
 // TanStack Query for every browse request (prompt §1: caching, dedupe,
@@ -121,6 +123,20 @@ export function useBrowse(link: BrowseLink) {
 export function useHome() {
   const { ready } = useYouTubeReady();
   return useInfiniteQuery({ ...homeQuery(), enabled: ready });
+}
+
+export const languageDiscoveryQuery = (selected: readonly LanguageId[]) => {
+  const normalized = [...new Set(selected)].sort();
+  return queryOptions({
+    queryKey: ['music', 'language-discovery', ...normalized],
+    queryFn: () => fetchLanguageDiscovery(normalized),
+    staleTime: STALE,
+  });
+};
+
+export function useLanguageDiscovery(selected: readonly LanguageId[], enabled = true) {
+  const { ready } = useYouTubeReady();
+  return useQuery({ ...languageDiscoveryQuery(selected), enabled: ready && enabled });
 }
 export function usePlaylist(id: string) {
   const { ready } = useYouTubeReady();

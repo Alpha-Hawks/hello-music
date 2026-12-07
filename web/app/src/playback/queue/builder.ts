@@ -1,3 +1,4 @@
+import { isExcludedChristianTrack } from '@/data/music/suggestionFilter';
 import type { Track } from '@/data/music/types';
 
 /**
@@ -90,6 +91,7 @@ export function extendStation(
 
   for (const candidate of ordered) {
     if (out.length >= limit) break;
+    if (isExcludedChristianTrack(candidate)) continue;
     if (taken.some((t) => isSameRecording(t, candidate))) continue;
     const artists = [...artistSet(artistLine(candidate))];
     const key = artists.sort()[0];

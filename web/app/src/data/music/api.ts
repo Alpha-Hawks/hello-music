@@ -4,6 +4,12 @@ import { getInnertube, getMusicClient, getSignedInnertube } from '@/playback/you
 import { isExactArtistMatch, normalizedArtistName } from '@/lib/artistCredits';
 import { LIBRARY_SECTIONS, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
 import {
+  filterSearchSuggestions,
+  filterSuggestedCategories,
+  filterSuggestedShelves,
+  isExcludedChristianTrack,
+} from './suggestionFilter';
+import {
   mapAlbum,
   mapArtist,
   mapBrowse,
@@ -55,7 +61,7 @@ async function orEnd<T>(nextPage: () => Promise<Paged<T>>, empty: T): Promise<Pa
 
 function homePage(feed: YTMusic.HomeFeed): Paged<Shelf[]> {
   return {
-    data: mapHome(feed),
+    data: filterSuggestedShelves(mapHome(feed)),
     next: feed.has_continuation ? () => orEnd(async () => homePage(await feed.getContinuation()), []) : null,
   };
 }
@@ -68,14 +74,14 @@ export async function fetchHome(): Promise<Paged<Shelf[]>> {
 /** The New page: YouTube Music's Explore, minus its podcast and mood carousels (mappers drop those). */
 export async function fetchExplore(): Promise<Shelf[]> {
   const yt = await getMusicClient();
-  return mapShelves((await yt.music.getExplore()).sections);
+  return filterSuggestedShelves(mapShelves((await yt.music.getExplore()).sections));
 }
 
 /** Moods & genres, read raw because YouTube.js drops the tiles' colours. */
 export async function fetchCategories(): Promise<CategoryGroup[]> {
   const yt = await getInnertube();
   const response = await yt.actions.execute('/browse', { browseId: 'FEmusic_moods_and_genres', client: 'YTMUSIC' });
-  return mapCategories(response.data);
+  return filterSuggestedCategories(mapCategories(response.data));
 }
 
 export async function fetchSearch(query: string): Promise<SearchResults> {
@@ -93,7 +99,7 @@ export async function searchSongs(query: string): Promise<Track[]> {
 
 export async function fetchSuggestions(input: string): Promise<Suggestions> {
   const yt = await getInnertube();
-  return mapSuggestions(await yt.music.getSearchSuggestions(input));
+  return filterSearchSuggestions(input, mapSuggestions(await yt.music.getSearchSuggestions(input)));
 }
 
 export async function fetchAlbum(id: string): Promise<AlbumPage> {
@@ -329,7 +335,9 @@ export async function fetchRadio(videoId: string): Promise<Radio> {
   const seedCut = rows.flatMap(panelCuts).find((cut) => cut.video_id === videoId);
   const seedIsVideo = seedCut ? isMusicVideo(seedCut) : false;
   return {
-    candidates: rows.map((raw) => panelCandidate(raw, seedIsVideo)).filter((c): c is Candidate => c !== null),
+    candidates: rows
+      .map((raw) => panelCandidate(raw, seedIsVideo))
+      .filter((c): c is Candidate => c !== null && (c.track.videoId === videoId || !isExcludedChristianTrack(c.track))),
     seedIsVideo,
   };
 }

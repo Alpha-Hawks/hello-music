@@ -1,4 +1,4 @@
-import { BridgeCallError, type Bridge, type DetectedExtension } from '@bitchord/shared/bridge';
+import { BridgeCallError, type Bridge, type DetectedExtension } from '@hellomusic/shared/bridge';
 
 /**
  * The page side of the local server's stand-in for the extension

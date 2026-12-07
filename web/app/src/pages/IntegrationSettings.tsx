@@ -1,4 +1,4 @@
-import type { DiscordPresenceOptions } from '@bitchord/shared/bridge';
+import type { DiscordPresenceOptions } from '@hellomusic/shared/bridge';
 import { useAppleAccess } from '@/data/apple/artistArt';
 import { useAppleSettings } from '@/data/apple/motionArt';
 import { useHostAccess } from '@/extension/useHostAccess';

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KabirSinghBhatia/BitChord/backend/releases"
+	"github.com/dinesh-netha/hello-music/backend/releases"
 )
 
 const testAdminToken = "test-admin-token-0123456789abcdef"

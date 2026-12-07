@@ -1,9 +1,9 @@
-import { useState, type CSSProperties } from 'react';
-import { sizedArtwork } from '@/lib/artwork';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
 
 interface ArtworkProps {
   src: string | null;
-  /** The CSS pixel width it renders at, so the CDN is asked for that size (prompt §3). */
+  /** The CSS pixel width it renders at, so the CDN is asked for a sharp size. */
   displayWidth: number;
   /** width / height. */
   aspect?: number;
@@ -16,17 +16,35 @@ interface ArtworkProps {
 const frame = 'relative isolate w-full overflow-hidden bg-joe artwork-stroke';
 
 /**
- * Fixed-aspect artwork: a neutral placeholder until the image decodes, then a
- * short fade (prompt §3). The 0.5px inner stroke is Apple's "has-borders"
- * treatment (report §1).
+ * Fixed-aspect artwork with automatic high-resolution candidate upgrade and fallback.
+ * Upgrades low-res Google/YouTube Music thumbnails and `i.ytimg.com` video thumbnails
+ * while preserving the exact artwork identity and 1:1 aspect ratio.
  */
 export function Artwork({ src, displayWidth, aspect = 1, radius, className, eager }: ArtworkProps) {
+  const candidates = useMemo(() => artworkCandidates(src, displayWidth, aspect), [src, displayWidth, aspect]);
+  const [index, setIndex] = useState(0);
+  const [retry, setRetry] = useState(0);
   const [loaded, setLoaded] = useState(false);
-  // googleusercontent answers bursts with 429 (lib/artwork.ts). A failed load
-  // is retried once after a pause, then falls back to YouTube's own URL.
-  const [attempt, setAttempt] = useState(0);
-  const sized = src ? sizedArtwork(src, displayWidth, aspect) : null;
-  const url = attempt >= 2 || sized === src ? src : sized;
+
+  useEffect(() => {
+    setIndex(0);
+    setRetry(0);
+    setLoaded(false);
+  }, [src, displayWidth, aspect]);
+
+  const url = candidates[index] ?? null;
+
+  const advance = () => {
+    if (index + 1 < candidates.length) {
+      setLoaded(false);
+      setRetry(0);
+      setIndex((i) => i + 1);
+    } else if (retry === 0) {
+      // googleusercontent occasionally answers bursts with 429; retry once after a short pause.
+      setTimeout(() => setRetry(1), 1500);
+    }
+  };
+
   return (
     <div
       className={className ? `${frame} ${className}` : frame}
@@ -34,7 +52,7 @@ export function Artwork({ src, displayWidth, aspect = 1, radius, className, eage
     >
       {url && (
         <img
-          key={`${url}#${attempt}`}
+          key={`${url}#${retry}`}
           className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-250 ease-in data-loaded:opacity-100"
           data-loaded={loaded || undefined}
           src={url}
@@ -45,11 +63,14 @@ export function Artwork({ src, displayWidth, aspect = 1, radius, className, eage
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
           draggable={false}
-          onLoad={() => setLoaded(true)}
-          onError={() => {
-            if (attempt === 0) setTimeout(() => setAttempt(1), 1500);
-            else if (attempt === 1 && url !== src) setAttempt(2);
+          onLoad={(e) => {
+            if (isYtPlaceholder(url, e.currentTarget)) {
+              advance();
+              return;
+            }
+            setLoaded(true);
           }}
+          onError={advance}
         />
       )}
     </div>

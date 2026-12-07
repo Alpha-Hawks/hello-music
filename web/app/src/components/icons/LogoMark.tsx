@@ -1,6 +1,6 @@
 import markSvg from '@/assets/logo-mark.svg?raw';
 
-// The hello music mark (an M drawn by a jack cable), in currentColor so it
+// The Hello Music mark (an M drawn by a jack cable), in currentColor so it
 // follows the text colour it sits in. `size` is its height; it's a little narrower.
 const markup = markSvg.replace(/width="[\d.]+" height="[\d.]+"/, 'width="100%" height="100%"');
 

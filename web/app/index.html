@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <script>
-      // The extension trusts https://bitchord.in only (web/extension/site.config.ts),
+      // The extension trusts https://hellomusic.in only (web/extension/site.config.ts),
       // so www goes there before anything loads, keeping its path and query.
-      if (location.hostname === 'www.bitchord.in') location.replace('https://bitchord.in' + location.pathname + location.search + location.hash);
+      if (location.hostname === 'www.hellomusic.in') location.replace('https://hellomusic.in' + location.pathname + location.search + location.hash);
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
@@ -13,7 +13,7 @@
     <script>
       // Appearance (src/state/theme.ts): resolve it before first paint so the page never flashes the other theme.
       (function () {
-        var mode = localStorage.getItem('bitchord:theme');
+        var mode = localStorage.getItem('hellomusic:theme');
         var dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#1f1f1f' : '#ffffff');

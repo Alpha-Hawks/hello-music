@@ -24,6 +24,7 @@
  */
 
 import { lyricsGet, urlWith } from '@/lyrics/http';
+import { highResArtwork } from '@/lib/artwork';
 import { obj, parse, str, type Json } from '@/data/apple/artistPage';
 import { isCompilation, matches, normalizeForMatch, ranked } from '@/data/apple/motion';
 import { appleWebToken } from '@/data/apple/webToken';
@@ -147,12 +148,9 @@ function pickApple(hits: Json[], title: string, artist: string, album: string | 
     const a = obj(hit.attributes)!;
     return matches({ title: str(a.name), artist: str(a.artistName), album: withAlbum ? str(a.albumName) : null }, title, artist, withAlbum ? album : null);
   };
-  // The same title and artist on the same album first; then the same song released elsewhere (a single
-  // vs. its album); then, only when the album agrees, a title that differs in punctuation or a suffix.
-  const pick =
-    best.find((h) => album && exact(h, true)) ??
-    best.find((h) => exact(h, false)) ??
-    best.find((h) => album && normalizeForMatch(str(obj(h.attributes)?.albumName)) === normalizeForMatch(album));
+  // Require exact title and artist match (plus album when known) so a single or soundtrack
+  // never receives a different album's cover.
+  const pick = album ? best.find((h) => exact(h, true)) : best.find((h) => exact(h, false));
   if (!pick) return null;
   const known = typeof pick.size === 'number' ? (pick.size as number) : null;
   const url = known ? str(pick.artwork) : appleAtMaxSize(str(pick.artwork));
@@ -162,7 +160,7 @@ function pickApple(hits: Json[], title: string, artist: string, album: string | 
 // ---- 2. MusicBrainz + Cover Art Archive ------------------------------------------------
 
 /** MusicBrainz asks every client to name itself, and allows about one request a second. */
-const MB_HEADERS = { 'User-Agent': 'BitChordWeb/1.0 ( https://github.com/kushagrasinghx/BitChord )', Accept: 'application/json' };
+const MB_HEADERS = { 'User-Agent': 'HelloMusicWeb/1.0 ( https://github.com/dinesh-netha/hello-music )', Accept: 'application/json' };
 let mbQueue: Promise<unknown> = Promise.resolve();
 function mbGet(url: string): Promise<Json | null> {
   const run = mbQueue.then(() => getJson(url, MB_HEADERS));
@@ -222,14 +220,14 @@ export async function fromCoverArtArchive(title: string, artist: string, album: 
 
 // ---- 3. YouTube ---------------------------------------------------------------------
 
-/** YouTube's cover at the size it was uploaded at: `=s0` on Google's image CDN, never a scaled-up copy. */
+/** YouTube's cover at the largest original upload size (`=s0` on Google CDN, `maxresdefault.jpg` on i.ytimg.com). */
 export function youtubeOriginal(url: string): string {
-  return /googleusercontent\.com|ggpht\.com/.test(url) ? `${url.replace(/=[^/=]*$/, '')}=s0` : url;
+  return highResArtwork(url);
 }
 
 // ---- Cache and lookup -------------------------------------------------------------------
 
-const STORE_KEY = 'bitchord:album-art:v2';
+const STORE_KEY = 'hellomusic:album-art:v3';
 const STORE_LIMIT = 600;
 /** A track no source had: asked again after a day, not on every play. */
 const MISS_TTL_MS = 24 * 60 * 60_000;

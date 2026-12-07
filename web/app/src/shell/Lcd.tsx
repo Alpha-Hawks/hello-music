@@ -1,5 +1,5 @@
 import { Maximize2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { LogoMark } from '@/components/icons/LogoMark';
 import { ExplicitBadge } from '@/components/music/ExplicitBadge';
@@ -7,11 +7,11 @@ import { VideoSurface } from '@/components/music/VideoSurface';
 import { albumHref, artistHref } from '@/components/music/links';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { artistCredits, creditSegments } from '@/lib/artistCredits';
-import { sizedArtwork } from '@/lib/artwork';
+import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
 import type { Track } from '@/data/music/types';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
-import { useHasVideo } from '@/state/video';
+import { useCanShowVideo, useHasVideo, useVideoMode } from '@/state/video';
 import { albumPageFor, artistPageFor } from './nowPlayingLinks';
 import { MixWindowHighlight } from './NerdStats';
 import { useScrubber } from './useScrubber';
@@ -103,7 +103,16 @@ export function Lcd() {
     const entry = s.queue[s.index]?.track;
     return entry && entry.videoId === s.nowPlaying?.videoId ? entry : null;
   });
+  const canShowVideo = useCanShowVideo(nowPlaying?.videoId);
+  const videoMode = useVideoMode();
+  const videoRequested = canShowVideo && videoMode === 'video';
   const video = useHasVideo(nowPlaying?.videoId);
+  const artCandidates = useMemo(() => artworkCandidates(nowPlaying?.artworkUrl, 68), [nowPlaying?.artworkUrl]);
+  const [artIndex, setArtIndex] = useState(0);
+  useEffect(() => {
+    setArtIndex(0);
+  }, [nowPlaying?.videoId, nowPlaying?.artworkUrl]);
+  const thumbUrl = artCandidates[artIndex] ?? null;
 
   if (!nowPlaying) {
     return (
@@ -126,20 +135,31 @@ export function Lcd() {
         aria-label="Open full screen player"
         onClick={() => openFullScreen(true)}
       >
-        {nowPlaying.artworkUrl && (
+        {thumbUrl && (
           <img
-            key={nowPlaying.artworkUrl}
-            src={sizedArtwork(nowPlaying.artworkUrl, 34)}
+            key={`${videoId}-${thumbUrl}`}
+            src={thumbUrl}
             alt=""
             referrerPolicy="no-referrer"
             decoding="async"
             className="size-full object-cover opacity-0 transition-opacity duration-200 ease-in data-loaded:opacity-100"
-            onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+            onLoad={(e) => {
+              if (isYtPlaceholder(thumbUrl, e.currentTarget) && artIndex + 1 < artCandidates.length) {
+                setArtIndex((i) => i + 1);
+                return;
+              }
+              e.currentTarget.setAttribute('data-loaded', '');
+            }}
+            onError={() => {
+              if (artIndex + 1 < artCandidates.length) setArtIndex((i) => i + 1);
+            }}
           />
         )}
-        <VideoSurface
-          className={`absolute inset-0 transition-opacity duration-300 ${video ? 'opacity-100' : 'opacity-0'}`}
-        />
+        {videoRequested && (
+          <VideoSurface
+            className={`absolute inset-0 transition-opacity duration-300 ${video ? 'opacity-100' : 'opacity-0'}`}
+          />
+        )}
         {/* Hovering anywhere on the player pill dims the artwork and shows the expand glyph. */}
         <span
           className="absolute inset-0 grid place-items-center bg-[rgb(0_0_0/0.5)] text-white opacity-0 transition-opacity duration-200 group-hover/pill:opacity-100 group-focus-visible/art:opacity-100"

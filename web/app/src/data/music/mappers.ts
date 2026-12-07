@@ -1,3 +1,4 @@
+import { bestTrackArtwork } from '@/lib/artwork';
 import type { YTMusic, YTNodes } from 'youtubei.js/web';
 import type {
   AlbumPage,
@@ -32,7 +33,7 @@ const text = (value: TextLike | string | undefined): string =>
 
 function largest(thumbs: Thumb[] | undefined | null): string | null {
   if (!thumbs?.length) return null;
-  return [...thumbs].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]?.url ?? null;
+  return bestTrackArtwork(null, thumbs);
 }
 
 function thumbnailOf(node: { thumbnail?: unknown }): string | null {

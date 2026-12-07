@@ -1,5 +1,5 @@
-import { Maximize, Minimize, X } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Disc3, Info, Loader2, Maximize, Minimize, RotateCw, Video, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router';
 import {
   BackwardIcon,
@@ -18,17 +18,25 @@ import { FavoriteButton } from '@/components/music/FavoriteButton';
 import { TrackMenu } from '@/components/music/TrackMenu';
 import { albumHref } from '@/components/music/links';
 import { AlbumArtwork } from '@/components/music/AlbumArtwork';
-import { MotionArtwork } from '@/components/music/MotionArtwork';
-import { useAlbumArt } from '@/data/artwork/useAlbumArt';
 import { VideoSurface } from '@/components/music/VideoSurface';
-import { useTrackMotion } from '@/data/apple/motionArt';
-import { sizedArtwork } from '@/lib/artwork';
+import { artworkAtPixels } from '@/lib/artwork';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
-import { useHasVideo } from '@/state/video';
+import {
+  retryVideoDiscovery,
+  toggleVideoMode,
+  useCanShowVideo,
+  useHasVideo,
+  useVideoError,
+  useVideoLoading,
+  useVideoMode,
+  useVideoRetryAttempted,
+  useVideoStatus,
+} from '@/state/video';
+import { DynamicAlbumBackground } from '@/components/DynamicAlbumBackground';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel } from './LyricsPanel';
-import { MeshBackdrop } from './MeshBackdrop';
+import { SongInfoPanel } from './SongInfoPanel';
 import { albumPageFor } from './nowPlayingLinks';
 import { UpNext } from './UpNext';
 import { MixWindowHighlight, NerdStats } from './NerdStats';
@@ -121,6 +129,8 @@ function Transport() {
 const chromeButton =
   'grid size-8 place-items-center rounded-full text-secondary transition-[background-color,color] duration-100 ease-in hover:bg-quinary hover:text-primary';
 const chrome = `absolute z-1 ${chromeButton}`;
+const actionButton =
+  'inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2 type-[600_13px/16px] text-secondary transition-[background-color,color,transform] duration-150 ease-in hover:bg-quinary hover:text-primary active:scale-95 max-sm:px-1.5 max-sm:type-[600_12px/14px]';
 const artworkLayer = 'absolute inset-0 size-full rounded-[inherit] object-cover opacity-0 transition-opacity duration-300 ease-in';
 
 /** How long the pointer can rest before a playing music video hides its controls. */
@@ -144,34 +154,25 @@ export function FullScreenPlayer() {
     const entry = s.queue[s.index]?.track;
     return entry && entry.videoId === s.nowPlaying?.videoId ? entry : null;
   });
-  // Apple's animated sleeve over the cover, as the phone's now-playing shows it.
-  const motion = useTrackMotion(nowPlaying?.title, nowPlaying?.artist, track?.album?.name);
-  // The cover at its source's full size (data/artwork/albumArt.ts).
-  const cover = useAlbumArt(
-    nowPlaying
-      ? {
-          videoId: nowPlaying.videoId,
-          title: nowPlaying.title,
-          artist: nowPlaying.artist,
-          album: track?.album?.name ?? null,
-          youtubeUrl: nowPlaying.artworkUrl,
-        }
-      : null,
-  );
   const { pathname } = useLocation();
   const openedAt = useRef(pathname);
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
   const setFullScreen = useUi((s) => s.setFullScreen);
+  const canShowVideo = useCanShowVideo(nowPlaying?.videoId);
+  const videoMode = useVideoMode();
+  const videoRequested = canShowVideo && videoMode === 'video';
   const video = useHasVideo(nowPlaying?.videoId);
-  // The right-hand column: the lyrics, Up Next, or nothing. Lyrics toggle bottom left, Up Next bottom right.
-  // A music video opens on its own, without the lyrics.
-  // Opens on the cover alone, as Apple Music's full-screen player does; the lyrics are a tap away.
-  const [panel, setPanel] = useState<'lyrics' | 'queue' | null>(null);
-  // Once the listener picks a column, a video arriving late doesn't take it away.
-  const picked = useRef(false);
+  const videoLoading = useVideoLoading(nowPlaying?.videoId);
+  const videoError = useVideoError(nowPlaying?.videoId);
+  const videoStatus = useVideoStatus(nowPlaying?.videoId);
+  const videoRetried = useVideoRetryAttempted(nowPlaying?.videoId);
+  // The right-hand column: Lyrics, Song Information, Up Next, or nothing.
+  // Opens on the cover alone, as Apple Music's full-screen player does; panels are a tap away.
+  const [panel, setPanel] = useState<'lyrics' | 'info' | 'queue' | null>(null);
   const [idle, setIdle] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastWakeAt = useRef(0);
   const browserFullScreen = useBrowserFullScreen();
   const close = useRef<HTMLButtonElement>(null);
   // Whether this player put the page in the browser's full screen, so closing it leaves it again.
@@ -180,27 +181,27 @@ export function FullScreenPlayer() {
   // The column follows the toggle alone: whether this track has lyrics, and
   // from which provider, is the panel's own business to say.
   const showLyrics = panel === 'lyrics';
+  const showInfo = panel === 'info';
   const showQueue = panel === 'queue';
-  const togglePanel = (p: 'lyrics' | 'queue') => {
-    picked.current = true;
+  const togglePanel = (p: 'lyrics' | 'info' | 'queue') => {
     setPanel((on) => (on === p ? null : p));
   };
 
-  useEffect(() => {
-    if (video && !picked.current) setPanel(null);
-  }, [video]);
-
-  const wake = () => {
-    setIdle(false);
+  const wake = useCallback(() => {
+    const now = performance.now();
+    setIdle((prev) => (prev ? false : prev));
+    // Throttle timer churn on high-frequency pointer moves over 4K / 120 FPS video.
+    if (now - lastWakeAt.current < 250 && idleTimer.current !== null) return;
+    lastWakeAt.current = now;
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = setTimeout(() => setIdle(true), IDLE_MS);
-  };
+  }, []);
   useEffect(() => {
     wake();
     return () => {
       if (idleTimer.current) clearTimeout(idleTimer.current);
     };
-  }, []);
+  }, [wake]);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -237,7 +238,7 @@ export function FullScreenPlayer() {
   const { videoId, title, artist } = nowPlaying;
   const album = track?.album ?? null;
   // With a right-hand column; on narrow windows that column fills the screen and the controls sit under it, without the artwork.
-  const column = showLyrics || showQueue;
+  const column = showLyrics || showInfo || showQueue;
   // A music video on its own fills the window.
   const theater = video && !column;
   // ...and hides the controls and the pointer while it plays undisturbed.
@@ -251,7 +252,7 @@ export function FullScreenPlayer() {
       // smaller beside the lyrics, and never taller than the screen leaves room for under it.
       className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate animate-enter overflow-hidden text-primary motion-reduce:[animation-name:fade-in] max-md:[--art:min(88vw,calc(100dvh-300px),560px)] ${
         // Without a column the cover fills the height as Apple's does: the window's height less 253px (675px in a 1917×928 window).
-        showLyrics || showQueue ? '[--art:min(38vw,calc(100dvh-280px),620px)]' : '[--art:min(52vw,calc(100dvh-253px),760px)]'
+        column ? '[--art:min(38vw,calc(100dvh-280px),620px)]' : '[--art:min(52vw,calc(100dvh-253px),760px)]'
       }`}
       role="dialog"
       aria-modal="true"
@@ -263,9 +264,19 @@ export function FullScreenPlayer() {
       onKeyDown={wake}
       style={theater && playing && idle ? { cursor: 'none' } : undefined}
     >
-      <MeshBackdrop artworkUrl={nowPlaying.artworkUrl} playing={playing} />
-      {theater && (
-        <div className="absolute inset-0 animate-fade-in bg-black">
+      {/* Pause & hide the 6-layer blurred dynamic background during opaque fullscreen video so 4K / 120 FPS gets full GPU bandwidth. */}
+      <DynamicAlbumBackground
+        artworkUrl={nowPlaying.artworkUrl}
+        variant="fullscreen"
+        paused={theater}
+        className={theater ? 'invisible' : undefined}
+      />
+      {videoRequested && !column && (
+        <div
+          className={`absolute inset-0 transition-opacity duration-400 ease-out ${
+            video ? 'bg-black opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
           <VideoSurface fit="contain" className="size-full" />
         </div>
       )}
@@ -306,41 +317,35 @@ export function FullScreenPlayer() {
           }
           aria-label="Player"
         >
-          {/* Full size whether playing or paused, as Apple Music's web player keeps it. Beside a column, a music video plays here at 16:9. */}
+          {/* Album artwork stays default; switches smoothly to 16:9 video when user enables video mode alongside a column. */}
           <div
             className={`relative w-(--art) rounded-[12px] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none${
               video ? ' aspect-video overflow-hidden bg-black' : ' aspect-square'
-            }${column ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
+            }${column && !videoRequested ? ' max-md:hidden' : ''}${column && videoRequested ? ' max-md:w-full max-md:max-h-[28dvh]' : ''}${theater ? ' hidden' : ''}`}
           >
             {nowPlaying.artworkUrl && (
               <img
                 key={`glow-${nowPlaying.artworkUrl}`}
                 // The radiosity glow: a small copy, blurred and saturated, behind the artwork.
                 className={`${artworkLayer} -z-1 translate-y-3 scale-94 blur-[28px] saturate-200 data-loaded:opacity-45`}
-                src={sizedArtwork(nowPlaying.artworkUrl, 60)}
+                src={artworkAtPixels(nowPlaying.artworkUrl, 60)}
                 alt=""
                 referrerPolicy="no-referrer"
                 decoding="async"
                 onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
               />
             )}
-            {/* The cover itself: the catalogue's master when one is found (data/artwork), YouTube's original until then. */}
+            {/* Single source of truth: exact same track artwork as the normal and mini players, at full original resolution. */}
             <AlbumArtwork
               videoId={videoId}
-              art={cover.art}
-              fallback={cover.fallback}
+              artworkUrl={nowPlaying.artworkUrl}
               className="absolute inset-0 rounded-[inherit] bg-[#ffffff10] shadow-[0_1px_2px_rgb(0_0_0/0.25),0_24px_64px_-16px_rgb(0_0_0/0.6)]"
             />
-            {/* Apple's motion artwork, over the cover once it's playing. */}
-            {motion && (
-              <MotionArtwork
-                key={motion.url}
-                motion={motion}
-                className="absolute inset-0 size-full rounded-[inherit] object-cover opacity-0 transition-opacity duration-600 ease-in data-ready:opacity-100"
-                playing={playing}
+            {videoRequested && column && (
+              <VideoSurface
+                className={`absolute inset-0 transition-opacity duration-400 ease-out ${video ? 'opacity-100' : 'opacity-0'}`}
               />
             )}
-            {video && !theater && <VideoSurface className="absolute inset-0" />}
           </div>
 
           <div className={`flex items-center gap-3${theater ? '' : ' mt-[clamp(14px,2.4vh,24px)]'}${column ? ' max-md:mt-0' : ''}`}>
@@ -394,6 +399,11 @@ export function FullScreenPlayer() {
             <LyricsPanel variant="full" />
           </section>
         )}
+        {showInfo && (
+          <section className="flex min-h-0 animate-fade-in self-stretch" aria-label="Song Information">
+            <SongInfoPanel />
+          </section>
+        )}
         {showQueue && (
           // Up Next in the right-hand column: the side panel's list, laid out as a column.
           <section
@@ -405,14 +415,69 @@ export function FullScreenPlayer() {
         )}
       </div>
 
-      <button
-        className={`${corner} bottom-5 left-5 aria-pressed:text-primary`}
-        aria-label="Lyrics"
-        aria-pressed={showLyrics}
-        onClick={() => togglePanel('lyrics')}
+      {/* [ Lyrics ] [ Convert to Video / Show Album Art ] action bar */}
+      <div
+        className={`absolute bottom-5 left-5 z-1 flex items-center gap-2 transition-opacity duration-300 max-sm:bottom-4 max-sm:left-3 max-sm:gap-1.5${hidden}`}
+        data-player-mode-bar
       >
-        {showLyrics ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
-      </button>
+        <button
+          className={`${actionButton} aria-pressed:text-primary`}
+          aria-label="Lyrics"
+          aria-pressed={showLyrics}
+          onClick={() => togglePanel('lyrics')}
+        >
+          {showLyrics ? <LyricsActiveIcon size={16} /> : <LyricsIcon size={16} />}
+          <span className="max-sm:hidden">Lyrics</span>
+        </button>
+        <button
+          className={`${actionButton} aria-pressed:text-primary`}
+          aria-label="Song Information"
+          aria-pressed={showInfo}
+          data-song-info-toggle
+          onClick={() => togglePanel('info')}
+        >
+          <Info size={16} />
+          <span className="max-sm:hidden">Song Info</span>
+        </button>
+        {canShowVideo && (
+          <button
+            className={`${actionButton} aria-pressed:text-primary`}
+            aria-label={videoRequested ? 'Show Album Art' : 'Convert to Video'}
+            aria-pressed={videoRequested}
+            data-video-toggle
+            onClick={toggleVideoMode}
+          >
+            {videoLoading ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : videoRequested ? (
+              <Disc3 size={16} />
+            ) : (
+              <Video size={16} />
+            )}
+            <span>{videoLoading ? 'Loading Video…' : videoRequested ? 'Show Album Art' : 'Convert to Video'}</span>
+          </button>
+        )}
+        {!videoRequested && !videoRetried && (videoError || videoStatus === 'unavailable') && (
+          <div
+            className="inline-flex items-center gap-1.5 rounded-pill bg-black/45 px-2.5 py-1 type-[500_12px/16px] text-secondary [backdrop-filter:blur(12px)]"
+            role="status"
+          >
+            <span>{videoError ?? 'Official music video not available.'}</span>
+            {videoStatus === 'unavailable' && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-pill bg-white/12 px-2 py-0.5 type-[600_11px/14px] text-primary transition-colors hover:bg-white/22 active:scale-95"
+                aria-label="Retry video discovery"
+                data-video-retry
+                onClick={retryVideoDiscovery}
+              >
+                <RotateCw size={11} />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {/* Up Next, with the speaker beside it: the level slides in over Up Next, as it does in the pill. */}
       <div
         className={`group/actions absolute right-5 bottom-5 z-1 flex items-center [--volume-gap:36px] transition-opacity duration-300${hidden}`}

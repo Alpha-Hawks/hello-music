@@ -44,9 +44,10 @@ export function isCompilation(name: string): boolean {
 export function normalizeForMatch(text: string): string {
   return text
     .normalize('NFD')
-    .replace(/\p{M}+/gu, '')
+    // Fold Latin diacritics (e.g. Beyoncé -> beyonce) while keeping Indic/non-Latin vowel signs intact.
+    .replace(/[\u0300-\u036f]+/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -68,12 +69,19 @@ export function matches(
   wantArtist: string,
   wantAlbum: string | null,
 ): boolean {
-  const titleOk = found.title === null || !wantTitle.trim() || normalizeForMatch(found.title) === normalizeForMatch(wantTitle);
+  const normWantTitle = normalizeForMatch(wantTitle);
+  const normFoundTitle = found.title !== null ? normalizeForMatch(found.title) : null;
+  const titleOk =
+    found.title === null ||
+    !wantTitle.trim() ||
+    (normWantTitle.length > 0 && normFoundTitle === normWantTitle);
   const wanted = splitArtists(wantArtist);
   const ours = splitArtists(found.artist ?? '');
   const artistOk =
     found.artist === null || !wantArtist.trim() || (wanted.length > 0 && ours.length > 0 && wanted.every((w) => ours.includes(w)));
-  const albumOk = !found.album?.trim() || !wantAlbum?.trim() || normalizeForMatch(found.album) === normalizeForMatch(wantAlbum);
+  const normWantAlbum = wantAlbum ? normalizeForMatch(wantAlbum) : '';
+  const normFoundAlbum = found.album ? normalizeForMatch(found.album) : '';
+  const albumOk = !normFoundAlbum || !normWantAlbum || normFoundAlbum === normWantAlbum;
   return titleOk && artistOk && albumOk;
 }
 
