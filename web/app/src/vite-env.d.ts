@@ -20,3 +20,6 @@ declare const DEV_EXTENSION_ID: string;
 
 /** web/app/package.json's version, injected by vite.config.ts. */
 declare const __APP_VERSION__: string;
+
+/** True when deployed on Vercel where vercel.json routes /api/* and /ws/* to the Go backend on the same origin. */
+declare const __SAME_ORIGIN_BACKEND__: boolean;

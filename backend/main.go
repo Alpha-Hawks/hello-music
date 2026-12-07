@@ -43,7 +43,7 @@ var (
 		Subprotocols: []string{socketProtocol},
 		CheckOrigin: func(r *http.Request) bool {
 			origin := r.Header.Get("Origin")
-			return origin == "" || config.IsAllowedOrigin(origin)
+			return origin == "" || isAllowedRequestOrigin(r, origin)
 		},
 	}
 )
@@ -95,17 +95,27 @@ func main() {
 	}
 }
 
+func isAllowedRequestOrigin(r *http.Request, origin string) bool {
+	if origin == "" {
+		return false
+	}
+	if config.IsAllowedOrigin(origin) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimRight(origin, "/"), requestOrigin(r))
+}
+
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin != "" && config.IsAllowedOrigin(origin) {
+		if origin != "" && isAllowedRequestOrigin(r, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		}
 		if r.Method == "OPTIONS" {
-			if origin != "" && !config.IsAllowedOrigin(origin) {
+			if origin != "" && !isAllowedRequestOrigin(r, origin) {
 				http.Error(w, "origin not allowed", http.StatusForbidden)
 				return
 			}
@@ -337,7 +347,7 @@ func handlePresence(w http.ResponseWriter, r *http.Request) {
 	// named origin. Refusing every other browser stops any web page from making
 	// its visitors post made-up installs from their addresses.
 	origin := r.Header.Get("Origin")
-	if (platform == presence.Browser) != (origin != "") || (origin != "" && !config.IsAllowedOrigin(origin)) {
+	if (platform == presence.Browser) != (origin != "") || (origin != "" && !isAllowedRequestOrigin(r, origin)) {
 		jsonError(w, http.StatusForbidden, "origin_not_allowed", "Presence is only accepted from the apps and the web player.")
 		return
 	}
@@ -831,12 +841,15 @@ func requestOrigin(r *http.Request) string {
 	if r.TLS != nil {
 		proto = "https"
 	}
+	host := r.Host
 	if config.TrustProxy {
 		if forwardedProto := r.Header.Get("X-Forwarded-Proto"); forwardedProto != "" {
 			proto = strings.TrimSpace(strings.Split(forwardedProto, ",")[0])
 		}
+		if forwardedHost := r.Header.Get("X-Forwarded-Host"); forwardedHost != "" {
+			host = strings.TrimSpace(strings.Split(forwardedHost, ",")[0])
+		}
 	}
-	host := r.Host
 	if host == "" {
 		host = "localhost"
 	}

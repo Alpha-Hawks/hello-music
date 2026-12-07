@@ -56,13 +56,15 @@ function devExtensionId(): string {
   }
 }
 
-// The party server's address stays out of the repo: .env.local here, a
-// Cloudflare Pages variable in production. Without it Listen Together can't
-// make a party, so a production build stops instead of shipping that.
+// The party server's address stays out of the repo: .env.local here, or an
+// environment variable for standalone static builds. When building inside Vercel
+// (multi-service project), vercel.json routes /api/* and /ws/* to the backend
+// on the same origin, so VITE_PARTY_SERVER_URL is optional.
 function requirePartyServer(mode: string): void {
+  if (process.env.VERCEL) return;
   const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_');
   if (!env.VITE_PARTY_SERVER_URL?.trim()) {
-    throw new Error('VITE_PARTY_SERVER_URL is not set (app/.env.local, or the Cloudflare Pages environment).');
+    throw new Error('VITE_PARTY_SERVER_URL is not set (app/.env.local, or the deploy environment).');
   }
 }
 
@@ -74,6 +76,7 @@ export default defineConfig(({ command, mode }) => {
     define: {
       DEV_EXTENSION_ID: JSON.stringify(devExtensionId()),
       __APP_VERSION__: JSON.stringify(version),
+      __SAME_ORIGIN_BACKEND__: JSON.stringify(Boolean(process.env.VERCEL)),
     },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

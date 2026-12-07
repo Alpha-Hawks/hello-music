@@ -550,3 +550,20 @@ func TestWebSocketTokenAsSubprotocol(t *testing.T) {
 		t.Fatalf("expected 401 for a wrong subprotocol token, got %v", err)
 	}
 }
+
+func TestSameOriginAllowedThroughProxy(t *testing.T) {
+	prevTrust := config.TrustProxy
+	config.TrustProxy = true
+	t.Cleanup(func() { config.TrustProxy = prevTrust })
+
+	req := httptest.NewRequest("POST", "http://internal-service:8000/api/presence", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "hello-music-preview.vercel.app")
+
+	if !isAllowedRequestOrigin(req, "https://hello-music-preview.vercel.app") {
+		t.Errorf("expected same-origin Vercel preview request to be allowed")
+	}
+	if isAllowedRequestOrigin(req, "https://evil-site.example") {
+		t.Errorf("expected foreign origin not in JAM_ALLOWED_ORIGINS to be rejected")
+	}
+}
