@@ -1,0 +1,8 @@
+{
+  "version": "0.4.4",
+  "builtAt": "2026-12-08T08:11:41.102Z",
+  "files": {
+    "chrome": "hellomusic-extension-chrome (0.4.4).zip",
+    "firefox": "hellomusic-extension-firefox (0.4.4).zip"
+  }
+}

@@ -43,6 +43,18 @@
       }
     },
     {
+      "source": "/__proxy/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/__bridge",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
       "source": "/(.*)",
       "destination": {
         "service": "app"

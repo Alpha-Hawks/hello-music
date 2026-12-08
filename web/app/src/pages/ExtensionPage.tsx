@@ -102,6 +102,9 @@ function youtubeStatus(auth: YtAuthStatus): string | null {
 function integrationStatus(status: ExtensionStatus, integration: Integration, auth: YtAuthStatus): string {
   if (status.state === 'checking') return 'Checking…';
   if (status.state === 'missing') return 'Needs the extension';
+  if (status.extension.bridge.transport === 'local') {
+    return integration.capability === 'yt' ? 'Playback ready · install extension for sign-in' : 'Needs the extension';
+  }
   if (!status.extension.info.capabilities.includes(integration.capability)) return 'Not available in this version yet';
   return (integration.capability === 'yt' && youtubeStatus(auth)) || integration.ready;
 }
@@ -114,8 +117,10 @@ export default function ExtensionPage() {
   const [chosen, setChosen] = useState<Browser | null>(null);
   const [updating, setUpdating] = useState(false);
   const downloads = [...DOWNLOADS].sort((a, b) => Number(b.browser === currentBrowser) - Number(a.browser === currentBrowser));
+  const isBrowserExtension = status.state === 'present' && status.extension.bridge.transport !== 'local';
+  const isServerBridge = status.state === 'present' && status.extension.bridge.transport === 'local';
   const installedBrowser: Browser | null =
-    status.state === 'present' ? (status.extension.info.browser === 'firefox' ? 'firefox' : 'chrome') : null;
+    isBrowserExtension ? (status.extension.info.browser === 'firefox' ? 'firefox' : 'chrome') : null;
   const forUpdate = DOWNLOADS.find((d) => d.browser === (installedBrowser ?? currentBrowser))!;
   const steps = DOWNLOADS.find((d) => d.browser === chosen)?.steps;
 
@@ -129,7 +134,8 @@ export default function ExtensionPage() {
             <span className={settingsUi.value}>
               {status.state === 'checking' && 'Checking…'}
               {status.state === 'missing' && 'Not installed'}
-              {status.state === 'present' && (
+              {isServerBridge && 'Not installed · using server playback'}
+              {isBrowserExtension && (
                 <>
                   <span className={settingsUi.dot} aria-hidden="true" />
                   Installed · v{status.extension.info.version}
@@ -146,13 +152,19 @@ export default function ExtensionPage() {
               </span>
             </div>
           )}
-          {status.state === 'present' && (
+          {isBrowserExtension && (
             <div className={settingsUi.row}>
               <span>Connection</span>
               <span className={settingsUi.value}>
                 {status.extension.bridge.transport === 'external' ? 'Direct' : 'Page relay'} ·{' '}
                 {status.extension.info.browser === 'firefox' ? 'Firefox' : 'Chromium'}
               </span>
+            </div>
+          )}
+          {isServerBridge && (
+            <div className={settingsUi.row}>
+              <span>Connection</span>
+              <span className={settingsUi.value}>Built-in server · Playback &amp; lyrics</span>
             </div>
           )}
         </section>

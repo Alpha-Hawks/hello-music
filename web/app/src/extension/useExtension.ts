@@ -2,7 +2,7 @@ import { detectExtension, type DetectedExtension } from '@hellomusic/shared/brid
 import { useQuery } from '@tanstack/react-query';
 import { config } from '@/config';
 import { queryClient } from '@/lib/queryClient';
-import { detectLocalBridge } from './localBridge';
+import { detectLocalBridge, setLocalProxyEnabled } from './localBridge';
 
 export type ExtensionStatus =
   | { state: 'checking' }
@@ -26,13 +26,25 @@ const SLOW_RECHECK_MS = 5000;
  * its own when the worker is back; a removed extension fails each call instead.
  */
 async function detect(): Promise<DetectedExtension | null> {
-  // The local server plays YouTube without the extension; it's used whenever it answers.
-  const local = await detectLocalBridge();
-  if (local) return local;
+  // Prefer a real installed browser extension when present so YouTube sign-in,
+  // Spotify, and Discord work; fall back to the server /__bridge otherwise.
   const known = queryClient.getQueryData<DetectedExtension | null>(extensionQueryKey) ?? null;
+  const knownReal = known && known.bridge.transport !== 'local' ? known : null;
   const found = await detectExtension({ chromiumExtensionId: config.chromiumExtensionId });
-  if (found || !known) return found;
-  return (await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 4000 })) ?? known;
+  if (found) {
+    setLocalProxyEnabled(false);
+    return found;
+  }
+  if (knownReal) {
+    const retried = await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 4000 });
+    if (retried) {
+      setLocalProxyEnabled(false);
+      return retried;
+    }
+    setLocalProxyEnabled(false);
+    return knownReal;
+  }
+  return detectLocalBridge();
 }
 
 /** Resolves the extension or local bridge once on demand (used before failing playback on startup). */

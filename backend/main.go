@@ -78,6 +78,9 @@ func main() {
 	// Hello Music update channel and its admin page (releases_http.go)
 	setupReleases(mux, releaseBackendFromEnv(), os.Getenv("RELEASE_ADMIN_TOKEN"))
 
+	// Browser playback proxy & bridge so the web player works out of the box without the extension
+	setupProxy(mux)
+
 	handler := corsMiddleware(mux)
 
 	addr := fmt.Sprintf("0.0.0.0:%d", config.Port)
@@ -111,8 +114,8 @@ func corsMiddleware(next http.Handler) http.Handler {
 		if origin != "" && isAllowedRequestOrigin(r, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
 		}
 		if r.Method == "OPTIONS" {
 			if origin != "" && !isAllowedRequestOrigin(r, origin) {

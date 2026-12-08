@@ -35,6 +35,7 @@ func setupTestServer() *httptest.Server {
 	mux.HandleFunc("GET /api/stats/live/badge.svg", handleLiveBadge)
 	mux.HandleFunc("GET /invite/{code}", handleInviteLanding)
 	mux.HandleFunc("GET /ws/parties/{code}", handleWebSocket)
+	setupProxy(mux)
 
 	return httptest.NewServer(corsMiddleware(mux))
 }
