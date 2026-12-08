@@ -1,7 +1,8 @@
 /** The web player's primary production origin (Vercel deployment). */
-export const PRODUCTION_ORIGIN = 'https://app-3olg.vercel.app';
+export const PRODUCTION_ORIGIN = 'https://app-topaz-eight-84.vercel.app';
 
 /** Additional hosted origins for the web player. */
+const ALT_VERCEL_ORIGIN = 'https://app-3olg.vercel.app';
 const LEGACY_ORIGIN = 'https://hellomusic.in';
 const PAGES_ORIGIN = 'https://hellomusic-8bw.pages.dev';
 
@@ -13,15 +14,21 @@ const DEV_ORIGIN = 'http://localhost:5173';
  * this list, and it becomes externally_connectable (Chromium), the relay's
  * content-script matches (Firefox) and the DNR rules' initiatorDomains.
  *
- * app-3olg.vercel.app, hellomusic.in and its pages.dev address always, and the
- * dev server too except in a store build (HELLOMUSIC_STORE_BUILD=1), so a
- * published extension never answers a page on localhost. HELLOMUSIC_SITE_ORIGINS
- * (comma-separated) replaces the list. The first origin is the one the popup
- * and homepage_url link to.
+ * app-topaz-eight-84.vercel.app, app-3olg.vercel.app, hellomusic.in and its
+ * pages.dev address always, and the dev server too except in a store build
+ * (HELLOMUSIC_STORE_BUILD=1), so a published extension never answers a page on
+ * localhost. HELLOMUSIC_SITE_ORIGINS (comma-separated) replaces the list. The
+ * first origin is the one the popup and homepage_url link to.
  */
 export const SITE_ORIGINS: string[] = (
   process.env.HELLOMUSIC_SITE_ORIGINS ??
-  [PRODUCTION_ORIGIN, LEGACY_ORIGIN, PAGES_ORIGIN, ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
+  [
+    PRODUCTION_ORIGIN,
+    ALT_VERCEL_ORIGIN,
+    LEGACY_ORIGIN,
+    PAGES_ORIGIN,
+    ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN]),
+  ].join(',')
 )
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
