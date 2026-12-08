@@ -66,7 +66,7 @@ describe('CinematicLanguageSelector & Authentic Actor Catalog', () => {
     const expectedActors: Record<string, string[]> = {
       telugu: ['Prabhas', 'Allu Arjun', 'Ram Charan', 'Jr NTR', 'Mahesh Babu'],
       hindi: ['Shah Rukh Khan', 'Salman Khan', 'Aamir Khan', 'Hrithik Roshan', 'Ranbir Kapoor'],
-      english: ['Leonardo DiCaprio', 'Tom Cruise', 'Robert Downey Jr.', 'Chris Hemsworth', 'Keanu Reeves'],
+      english: ['Leonardo DiCaprio', 'Ed Sheeran', 'Robert Downey Jr.', 'Chris Hemsworth', 'Keanu Reeves'],
       tamil: ['Vijay', 'Ajith Kumar', 'Suriya', 'Rajinikanth', 'Dhanush'],
       malayalam: ['Mohanlal', 'Mammootty', 'Fahadh Faasil', 'Dulquer Salmaan'],
       kannada: ['Yash', 'Sudeep', 'Puneeth Rajkumar', 'Rishab Shetty'],

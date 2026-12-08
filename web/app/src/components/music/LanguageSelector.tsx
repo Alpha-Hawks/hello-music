@@ -2,17 +2,16 @@ import { Globe, Layers } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { LANGUAGE_OPTIONS, useLanguage, type LanguageId } from '@/state/language';
 
-/** Display order matching the requested language set with All Languages cleanly positioned. */
+/** Display order matching the exact left-to-right actors line on the cinematic stage. */
 const DISPLAY_ORDER: readonly LanguageId[] = [
   'all',
-  'telugu',
+  'malayalam',
   'hindi',
   'tamil',
-  'malayalam',
-  'kannada',
+  'telugu',
   'english',
+  'kannada',
   'punjabi',
-  'bengali',
 ];
 
 const ORDERED_OPTIONS = DISPLAY_ORDER.map((id) => LANGUAGE_OPTIONS.find((o) => o.id === id)!);

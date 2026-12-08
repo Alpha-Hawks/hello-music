@@ -102,16 +102,24 @@ export function VolumeControl({ open, onOpen, className, iconSize = 20 }: Volume
   );
 }
 
-const inlineSlider = [
+const inlineSliderWhite = [
   'block h-5 w-full cursor-pointer appearance-none bg-transparent',
-  '[&::-webkit-slider-runnable-track]:h-[4px] [&::-webkit-slider-runnable-track]:rounded-[999px] [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))] [&::-webkit-slider-runnable-track]:transition-[height] [&::-webkit-slider-runnable-track]:duration-120 hover:[&::-webkit-slider-runnable-track]:h-[6px]',
-  '[&::-moz-range-track]:h-[4px] [&::-moz-range-track]:rounded-[999px] [&::-moz-range-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))]',
-  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.45)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-120 hover:[&::-webkit-slider-thumb]:scale-115',
-  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.45)]',
+  '[&::-webkit-slider-runnable-track]:h-[4px] [&::-webkit-slider-runnable-track]:rounded-[999px] [&::-webkit-slider-runnable-track]:border-0 [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))] [&::-webkit-slider-runnable-track]:transition-[height] [&::-webkit-slider-runnable-track]:duration-120 hover:[&::-webkit-slider-runnable-track]:h-[6px]',
+  '[&::-moz-range-track]:h-[4px] [&::-moz-range-track]:rounded-[999px] [&::-moz-range-track]:border-0 [&::-moz-range-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))]',
+  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-0 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.4)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-120 hover:[&::-webkit-slider-thumb]:scale-115',
+  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.4)]',
+].join(' ');
+
+const inlineSliderGlass = [
+  'block h-5 w-full cursor-pointer appearance-none bg-transparent',
+  '[&::-webkit-slider-runnable-track]:h-[5px] [&::-webkit-slider-runnable-track]:rounded-[999px] [&::-webkit-slider-runnable-track]:border-0 [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,rgb(255_255_255/0.42)_var(--fill),rgb(255_255_255/0.14)_var(--fill))] [&::-webkit-slider-runnable-track]:[backdrop-filter:blur(14px)_saturate(180%)] [&::-webkit-slider-runnable-track]:transition-[height] [&::-webkit-slider-runnable-track]:duration-120 hover:[&::-webkit-slider-runnable-track]:h-[7px]',
+  '[&::-moz-range-track]:h-[5px] [&::-moz-range-track]:rounded-[999px] [&::-moz-range-track]:border-0 [&::-moz-range-track]:bg-[linear-gradient(to_right,rgb(255_255_255/0.42)_var(--fill),rgb(255_255_255/0.14)_var(--fill))]',
+  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-0 [&::-webkit-slider-thumb]:bg-[#c8c8cc] [&::-webkit-slider-thumb]:shadow-none [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-120 hover:[&::-webkit-slider-thumb]:scale-115',
+  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#c8c8cc] [&::-moz-range-thumb]:shadow-none',
 ].join(' ');
 
 /** Full-width inline volume bar positioned beneath the transport controls in the full-screen player. */
-export function InlineVolumeBar({ className = '' }: { className?: string }) {
+export function InlineVolumeBar({ className = '', glass = false }: { className?: string; glass?: boolean }) {
   const volume = usePlayer((s) => s.volume);
   const muted = usePlayer((s) => s.muted);
   const setVolume = usePlayer((s) => s.setVolume);
@@ -123,7 +131,9 @@ export function InlineVolumeBar({ className = '' }: { className?: string }) {
     <span ref={wheelRef} className={`flex w-full items-center gap-3 ${className}`} data-inline-volume>
       <button
         type="button"
-        className="grid size-7 shrink-0 place-items-center rounded-full text-secondary transition-colors hover:bg-quinary hover:text-primary"
+        className={`grid size-7 shrink-0 place-items-center rounded-full transition-colors hover:bg-quinary ${
+          glass ? 'liquid-glass-glyph' : 'text-secondary hover:text-primary'
+        }`}
         aria-label={muted ? 'Unmute' : 'Mute'}
         aria-pressed={muted}
         onClick={toggleMute}
@@ -131,7 +141,7 @@ export function InlineVolumeBar({ className = '' }: { className?: string }) {
         <VolumeIcon level={level} size={18} />
       </button>
       <input
-        className={inlineSlider}
+        className={glass ? inlineSliderGlass : inlineSliderWhite}
         type="range"
         min={0}
         max={1}

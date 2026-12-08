@@ -1,7 +1,5 @@
-import { ArrowUpRight, CheckCircle2, ChevronsUpDown } from 'lucide-react';
+import { ArrowUpRight, ChevronsUpDown } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { getGoogleClientId, useGoogleAuth } from '@/auth/googleAuth';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
 import { useRefreshYtAuth, useSelectChannel, useSetConnected, useYtAuth } from '@/extension/useYtAuth';
 
@@ -35,68 +33,10 @@ export function AccountButton() {
   const select = useSelectChannel();
   const connect = useSetConnected();
   const refresh = useRefreshYtAuth();
-  const googleAuth = useGoogleAuth();
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
 
-  // Extension-free Google OAuth 2.0 account button when the browser extension isn't handling YT auth.
-  if (status.state !== 'ready') {
-    if (!googleAuth.user) {
-      return (
-        <button
-          type="button"
-          className={pill}
-          disabled={googleAuth.signingIn}
-          onClick={() => {
-            if (getGoogleClientId()) void googleAuth.signIn();
-            else void navigate('/google-account');
-          }}
-        >
-          {googleAuth.signingIn ? 'Verifying…' : 'Sign in with Google'}
-        </button>
-      );
-    }
-
-    const gUser = googleAuth.user;
-    return (
-      <>
-        <button
-          className="flex w-full min-w-0 items-center gap-2 rounded-nav px-1 py-1.5 text-start type-body-reduced text-primary hover:bg-quinary aria-expanded:bg-quinary"
-          aria-haspopup="menu"
-          aria-expanded={anchor !== null}
-          onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
-        >
-          <Avatar src={gUser.picture} name={gUser.name} size={24} />
-          <span className="min-w-0 flex-1 truncate">{gUser.name}</span>
-          {gUser.emailVerified && <CheckCircle2 size={14} className="flex-none text-[#30d158]" aria-label="Verified" />}
-        </button>
-        {anchor && (
-          <Menu anchor={anchor} placement="above-start" onClose={close} label="Google Account">
-            <MenuHeader>{gUser.email}</MenuHeader>
-            <MenuItem
-              onSelect={() => {
-                close();
-                void navigate('/google-account');
-              }}
-            >
-              Google Account &amp; Playlists
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              destructive
-              onSelect={() => {
-                close();
-                googleAuth.signOut();
-              }}
-            >
-              Sign Out
-            </MenuItem>
-          </Menu>
-        )}
-      </>
-    );
-  }
+  if (status.state !== 'ready') return null;
   const { auth } = status;
 
   if (!auth.browserSignedIn) {

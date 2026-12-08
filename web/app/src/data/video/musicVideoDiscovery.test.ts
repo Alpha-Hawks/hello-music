@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildVideoSearchQueries,
   classifyChannel,
+  classifyVideoType,
   MIN_VERIFICATION_CONFIDENCE,
   MusicVideoDiscoveryService,
   musicVideoDiscoveryService,
   scoreVideoCandidate,
+  verifyEmbeddedMusicVideo,
   type TrackInspection,
   type VerifiedVideoDetails,
   type VideoCandidate,
@@ -1294,13 +1296,15 @@ describe('Strict anti-false-positive & root-cause regression guards', () => {
 
     const service = new MusicVideoDiscoveryService(provider);
 
-    // First attempt returns null & clears legacy v1 cache
+    // First attempt exhausts primary + multi-channel fallback queries, returns null & clears legacy v1 cache
     expect(await service.discover(query)).toBeNull();
     expect(localStorage.getItem('hellomusic:mv-discovery:v1')).toBeNull();
+    const callsAfterFirstRun = (provider.searchVideos as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(callsAfterFirstRun).toBeGreaterThanOrEqual(3);
 
     // Cached miss stays null without re-calling provider
     expect(await service.discover(query)).toBeNull();
-    expect(provider.searchVideos).toHaveBeenCalledTimes(2); // 2 queries in first run, 0 on cached second call
+    expect(provider.searchVideos).toHaveBeenCalledTimes(callsAfterFirstRun);
 
     // Manual Retry (forceRefresh: true) invalidates miss cache and discovers official video
     allowHits = true;
@@ -1308,7 +1312,7 @@ describe('Strict anti-false-positive & root-cause regression guards', () => {
     expect(retried?.videoId).toBe('4NRXx6U8ABQ');
   });
 
-  it('builds prioritized queries incorporating ISRC, title, artist, album, language, and release year', () => {
+  it('builds prioritized queries starting with [Song Name] Video Song and refining with album, artist, language, year, and ISRC', () => {
     const queries = buildVideoSearchQueries({
       trackVideoId: 'atv-1',
       title: 'Naatu Naatu (From "RRR")',
@@ -1319,9 +1323,58 @@ describe('Strict anti-false-positive & root-cause regression guards', () => {
       isrc: 'INL122100452',
     });
 
-    expect(queries[0]).toBe('INL122100452 official music video');
-    expect(queries[1]).toBe('Naatu Naatu Rahul Sipligunj RRR telugu 2022 official music video');
-    expect(queries[2]).toBe('Naatu Naatu RRR telugu official video song');
+    expect(queries[0]).toBe('Naatu Naatu Video Song');
+    expect(queries[1]).toBe('Naatu Naatu RRR telugu Video Song');
+    expect(queries[2]).toBe('Naatu Naatu Rahul Sipligunj RRR telugu 2022 official music video');
+    expect(queries[3]).toBe('INL122100452 official music video');
+  });
+
+  it('selects the FIRST verified official full music video in YouTube relevance order, skipping leading lyric/fan uploads and saving query + channel verification', async () => {
+    const searchVideos = vi.fn().mockResolvedValue([
+      {
+        videoId: 'lyric-first',
+        title: 'Inkem Inkem Lyrical Video | Geetha Govindam',
+        channel: 'Aditya Music',
+        durationSec: 266,
+      },
+      {
+        videoId: 'fan-second',
+        title: 'Inkem Inkem Video Song Cover',
+        channel: 'Random Fan Channel',
+        durationSec: 260,
+      },
+      {
+        videoId: 'official-third',
+        title: 'Inkem Inkem Full Video Song | Geetha Govindam | Vijay Deverakonda | Sid Sriram',
+        channel: 'Aditya Music',
+        durationSec: 268,
+      },
+      {
+        videoId: 'official-fourth',
+        title: 'Inkem Inkem Official Video Song 4K | Geetha Govindam | Sid Sriram',
+        channel: 'Aditya Music',
+        durationSec: 268,
+      },
+    ]);
+
+    const service = new MusicVideoDiscoveryService({ searchVideos });
+    service.clearCache();
+
+    const result = await service.discover({
+      trackVideoId: 'atv-inkem',
+      title: 'Inkem Inkem',
+      artist: 'Sid Sriram, Gopi Sundar',
+      album: 'Geetha Govindam',
+      language: 'Telugu',
+      durationSec: 266,
+    });
+
+    // Primary query MUST be `[Song Name] Video Song` and stops immediately on first verified official MV
+    expect(searchVideos).toHaveBeenCalledTimes(1);
+    expect(searchVideos).toHaveBeenCalledWith('Inkem Inkem Video Song');
+    expect(result?.videoId).toBe('official-third');
+    expect(result?.searchQuery).toBe('Inkem Inkem Video Song');
+    expect(result?.channelVerified).toBe(true);
   });
 
   it('sets unavailable message and allows retry via videoDeck.followVideo without interrupting audio', async () => {
@@ -1386,5 +1439,263 @@ describe('Strict anti-false-positive & root-cause regression guards', () => {
 
     stopVideo();
     discoverSpy.mockRestore();
+  });
+
+  it('explicitly classifies lyric videos, audio-only, visualizers, slideshows, covers, remixes, live, and fan edits separately from official MVs', () => {
+    expect(
+      classifyVideoType({ title: 'Devara - Fear Song (Official Lyric Video)', channel: 'T-Series' }, 'Fear Song'),
+    ).toBe('lyric-video');
+    expect(
+      classifyVideoType({ title: 'Fear Song | Devara', channel: 'T-Series', description: 'Presenting the Official Lyrical Video of Fear Song' }, 'Fear Song'),
+    ).toBe('lyric-video');
+    expect(
+      classifyVideoType({ title: 'Kesariya (Full Audio) | Brahmastra', channel: 'Sony Music India' }, 'Kesariya'),
+    ).toBe('audio-only');
+    expect(
+      classifyVideoType({ title: 'Blinding Lights (Official Visualizer)', channel: 'The Weeknd' }, 'Blinding Lights'),
+    ).toBe('visualizer');
+    expect(
+      classifyVideoType({ title: 'Taras Slideshow Photo Video', channel: 'Maddock Films' }, 'Taras'),
+    ).toBe('slideshow');
+    expect(
+      classifyVideoType({ title: 'Tum Hi Ho (Live in Concert)', channel: 'T-Series' }, 'Tum Hi Ho'),
+    ).toBe('live-performance');
+    expect(
+      classifyVideoType({ title: 'Naatu Naatu Acoustic Cover', channel: 'Indie Music' }, 'Naatu Naatu'),
+    ).toBe('cover');
+    expect(
+      classifyVideoType({ title: 'Naatu Naatu DJ Remix', channel: 'T-Series' }, 'Naatu Naatu'),
+    ).toBe('remix');
+    expect(
+      classifyVideoType({ title: 'Naatu Naatu Fan Edit', channel: 'Cinema Edits' }, 'Naatu Naatu'),
+    ).toBe('fan-made');
+    expect(
+      classifyVideoType({ title: 'Taras - Full Video Song | Munjya | Sachin-Jigar, Jasmine Sandlas', channel: 'Zee Music Company' }, 'Taras'),
+    ).toBe('official-music-video');
+  });
+
+  it('rejects an embedded widescreen lyric video or visualizer on the playing track and discovers the real official MV instead', async () => {
+    const embeddedLyric = verifyEmbeddedMusicVideo(
+      {
+        videoId: 'lyric-embedded-1',
+        aspect: 16 / 9,
+        heights: [1080, 720],
+        title: 'Fear Song (Lyrical Video) | Devara | NTR | Anirudh',
+        channel: 'T-Series Telugu',
+      },
+      {
+        trackVideoId: 'lyric-embedded-1',
+        title: 'Fear Song',
+        artist: 'Anirudh Ravichander',
+        composer: 'Anirudh Ravichander',
+        album: 'Devara',
+        language: 'telugu',
+      },
+    );
+    expect(embeddedLyric).toBeNull();
+
+    const discoverSpy = vi.spyOn(musicVideoDiscoveryService, 'discover').mockResolvedValueOnce({
+      trackId: 'lyric-embedded-1',
+      songTitle: 'Fear Song',
+      artist: 'Anirudh Ravichander',
+      composer: 'Anirudh Ravichander',
+      album: 'Devara',
+      language: 'telugu',
+      videoId: 'official-fear-mv',
+      url: 'https://www.youtube.com/watch?v=official-fear-mv',
+      sourceReference: 'https://www.youtube.com/watch?v=official-fear-mv',
+      title: 'Fear Song Full Video Song | Devara | NTR | Anirudh Ravichander',
+      channel: 'T-Series Telugu',
+      videoType: 'official-music-video',
+      verificationStatus: 'verified',
+      source: 'official-label',
+      confidence: 98,
+      durationSec: 196,
+      verifiedAt: Date.now(),
+    });
+
+    const fakeEngine = {
+      availableVideo: vi.fn().mockReturnValue({
+        videoId: 'lyric-embedded-1',
+        aspect: 16 / 9,
+        heights: [1080, 720],
+        maxFps: 30,
+        title: 'Fear Song (Lyrical Video) | Devara | NTR | Anirudh',
+        channel: 'T-Series Telugu',
+      }),
+      videoStreamForId: vi.fn().mockResolvedValue(null),
+      invalidateVideoCache: vi.fn(),
+    } as unknown as YouTubeEngine;
+    const audio = document.createElement('audio');
+
+    followVideo(fakeEngine, audio, {
+      videoId: 'lyric-embedded-1',
+      title: 'Fear Song',
+      artist: 'Anirudh Ravichander',
+      composer: 'Anirudh Ravichander',
+      album: 'Devara',
+      durationSec: 195,
+      language: 'telugu',
+    });
+
+    await vi.waitFor(() => {
+      expect(useVideo.getState().discoveryStatus).toBe('available');
+    });
+
+    // Must exclude the embedded lyric video and bind the genuine official MV
+    expect(discoverSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackVideoId: 'lyric-embedded-1',
+        excludeVideoIds: ['lyric-embedded-1'],
+      }),
+      { forceRefresh: false },
+    );
+    expect(useVideo.getState().mediaVideoId).toBe('official-fear-mv');
+    expect(useVideo.getState().videoSource).toBe('official-label');
+
+    stopVideo();
+    discoverSpy.mockRestore();
+  });
+
+  it('stores full Verified Video Database metadata and supports lookup by Track ID or ISRC across multiple languages', async () => {
+    const provider: VideoDiscoveryProvider = {
+      searchVideos: vi.fn().mockResolvedValue([
+        {
+          videoId: 'lyric-taras',
+          title: 'Taras (Official Lyric Video) | Munjya | Sachin-Jigar, Jasmine Sandlas',
+          channel: 'Zee Music Company',
+          durationSec: 188,
+        },
+        {
+          videoId: 'mv-taras-official',
+          title: 'Taras - Official Video | Munjya | Sachin-Jigar, Jasmine Sandlas, Amitabh Bhattacharya',
+          channel: 'Zee Music Company',
+          durationSec: 192,
+        },
+      ]),
+      inspectVideo: vi.fn().mockResolvedValue({
+        videoId: 'mv-taras-official',
+        title: 'Taras - Official Video | Munjya | Sachin-Jigar, Jasmine Sandlas, Amitabh Bhattacharya',
+        channel: 'Zee Music Company',
+        channelId: 'UCFFbwnve3yF62-tVXkTyHqg',
+        durationSec: 192,
+        description: 'Presenting the official music video of Taras from Munjya. Music by Sachin-Jigar.',
+        publishYear: 2024,
+        isLive: false,
+        playable: true,
+        isWidescreen: true,
+      }),
+    };
+
+    const service = new MusicVideoDiscoveryService(provider);
+    service.clearCache();
+
+    const verified = await service.discover({
+      trackVideoId: 'atv-taras-munjya',
+      isrc: 'INZ031415678',
+      title: 'Taras (From "Munjya")',
+      artist: 'Jasmine Sandlas',
+      composer: 'Sachin-Jigar',
+      album: 'Munjya',
+      language: 'hindi',
+      durationSec: 189,
+      releaseYear: 2024,
+    });
+
+    expect(verified).not.toBeNull();
+    expect(verified?.videoId).toBe('mv-taras-official');
+    expect(verified?.trackId).toBe('atv-taras-munjya');
+    expect(verified?.isrc).toBe('INZ031415678');
+    expect(verified?.composer).toBe('Sachin-Jigar');
+    expect(verified?.album).toBe('Munjya');
+    expect(verified?.language).toBe('hindi');
+    expect(verified?.videoType).toBe('official-music-video');
+    expect(verified?.verificationStatus).toBe('verified');
+    expect(verified?.sourceReference).toBe('https://www.youtube.com/watch?v=mv-taras-official');
+
+    // Reusable verified database lookups by Track ID and ISRC
+    expect(service.getVerifiedRecord('atv-taras-munjya')?.videoId).toBe('mv-taras-official');
+    expect(service.getVerifiedRecord('other-id', 'INZ031415678')?.videoId).toBe('mv-taras-official');
+    expect(UNAVAILABLE_VIDEO_MESSAGE).toBe('Official video song unavailable.');
+  });
+
+  it('rejects Aditya Music lyrical/static-artwork upload for Inkem Inkem and automatically falls back to Volga Music Box full official video song', async () => {
+    const queried: string[] = [];
+    const provider: VideoDiscoveryProvider = {
+      searchVideos: vi.fn().mockImplementation(async (q: string) => {
+        queried.push(q);
+        // Primary search returns only Aditya Music's lyrical upload + auto-generated static album art track
+        if (!q.includes('Volga Music Box')) {
+          return [
+            {
+              videoId: 'aditya-lyrical-inkem',
+              title: 'Inkem Inkem Inkem Kaavaale Full Lyrical Video | Geetha Govindam | Vijay Deverakonda',
+              channel: 'Aditya Music',
+              durationSec: 266,
+            },
+            {
+              videoId: 'aditya-static-art-inkem',
+              title: 'Inkem Inkem Inkem Kaavaale | Geetha Govindam',
+              channel: 'Aditya Music',
+              description: 'Provided to YouTube by Aditya Music. Auto-generated by YouTube.',
+              durationSec: 267,
+            },
+          ];
+        }
+        // Fallback channel search on Volga Music Box returns the real official full video song
+        return [
+          {
+            videoId: 'volga-full-mv-inkem',
+            title: 'Inkem Inkem Inkem Kaavaale Full Video Song | Geetha Govindam | Vijay Deverakonda, Rashmika | Sid Sriram',
+            channel: 'Volga Music Box',
+            channelId: 'UCVolgaMusicBoxOfficial',
+            durationSec: 270,
+          },
+        ];
+      }),
+      inspectVideo: vi.fn().mockImplementation(async (id: string) => {
+        if (id === 'volga-full-mv-inkem') {
+          return {
+            videoId: 'volga-full-mv-inkem',
+            title: 'Inkem Inkem Inkem Kaavaale Full Video Song | Geetha Govindam | Vijay Deverakonda, Rashmika | Sid Sriram',
+            channel: 'Volga Music Box',
+            channelId: 'UCVolgaMusicBoxOfficial',
+            durationSec: 270,
+            description: 'Watch Inkem Inkem Inkem Kaavaale Full Video Song from Geetha Govindam. Sung by Sid Sriram, Music by Gopi Sundar.',
+            publishYear: 2018,
+            isLive: false,
+            playable: true,
+            isWidescreen: true,
+          };
+        }
+        return null;
+      }),
+    };
+
+    const service = new MusicVideoDiscoveryService(provider);
+    service.clearCache();
+
+    const verified = await service.discover({
+      trackVideoId: 'atv-inkem-inkem',
+      title: 'Inkem Inkem Inkem Kaavaale',
+      artist: 'Sid Sriram',
+      composer: 'Gopi Sundar',
+      album: 'Geetha Govindam',
+      language: 'telugu',
+      durationSec: 267,
+      releaseYear: 2018,
+    });
+
+    // Primary query MUST start with `[Song Name] Video Song`
+    expect(queried[0]).toBe('Inkem Inkem Inkem Kaavaale Video Song');
+    // Must continue past Aditya Music's rejected lyrical/static-art results to Volga Music Box
+    expect(queried.some((q) => q.includes('Volga Music Box'))).toBe(true);
+    expect(verified).not.toBeNull();
+    expect(verified?.videoId).toBe('volga-full-mv-inkem');
+    expect(verified?.channel).toBe('Volga Music Box');
+    expect(verified?.channelUrl).toBe('https://www.youtube.com/channel/UCVolgaMusicBoxOfficial');
+    expect(verified?.videoType).toBe('official-music-video');
+    expect(verified?.verificationStatus).toBe('verified');
+    expect(verified?.searchQuery).toContain('Volga Music Box');
   });
 });

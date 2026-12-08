@@ -262,39 +262,100 @@
  * ::after adds the soft upper glass specular sheen and crisp thin rim highlight.
  */
 @utility glass-pill {
-  isolation: isolate;
-
-  &::before,
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-  }
-
-  &::before {
-    z-index: -1;
-    background: var(--miniPlayerGlassBg);
-    -webkit-backdrop-filter: var(--miniPlayerGlassBlur);
-    backdrop-filter: var(--miniPlayerGlassBlur);
-    box-shadow:
-      var(--miniPlayerGlassShadow),
-      0 0 0 0.75px var(--miniPlayerGlassOuterStroke);
-  }
-
-  &::after {
-    background: var(--miniPlayerGlassHighlight);
-    box-shadow:
-      inset 0 1px 0.5px var(--miniPlayerGlassBorder),
-      inset 0 -0.5px 0.5px rgb(0 0 0 / 0.05),
-      inset 0.5px 0 0.5px var(--miniPlayerGlassBorder),
-      inset -0.5px 0 0.5px var(--miniPlayerGlassBorder);
-  }
+  background: var(--miniPlayerGlassBg);
+  -webkit-backdrop-filter: var(--miniPlayerGlassBlur);
+  backdrop-filter: var(--miniPlayerGlassBlur);
+  color: rgb(255 255 255 / 0.94);
+  --systemPrimary: rgb(255 255 255 / 0.94);
+  --systemSecondary: rgb(255 255 255 / 0.66);
+  --systemTertiary: rgb(255 255 255 / 0.46);
+  --systemQuaternary: rgb(255 255 255 / 0.22);
+  --systemQuinary: rgb(255 255 255 / 0.12);
 }
 
-/* Clean borderless text language buttons matching Lyrics / Song Info controls (no circles or pill borders). */
-.ott-lang-pill {
+/* Sticky Search header: stays transparent so the search pill & dropdown blur the live page directly beneath them. */
+.search-sticky-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--pageBG) 0%, transparent 100%);
+  opacity: 0.72;
+}
+
+/* Search & Recently Searched dropdown: white frosted glass in light mode, flat smoked Liquid Glass (matching menu bar & mini-player) in dark mode. */
+.search-glass-dropdown {
+  border: 1px solid rgb(255 255 255 / 0.75);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.84) 0%, rgb(248 250 252 / 0.76) 100%);
+  color: #111318;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.92),
+    inset 0 0 0 1px rgb(255 255 255 / 0.45),
+    0 16px 42px rgb(15 23 42 / 0.18),
+    0 4px 14px rgb(15 23 42 / 0.08);
+  -webkit-backdrop-filter: blur(48px) saturate(185%) brightness(1.06);
+  backdrop-filter: blur(48px) saturate(185%) brightness(1.06);
+}
+
+:root[data-theme='dark'] .search-glass-dropdown {
+  border: none;
+  background: var(--miniPlayerGlassBg);
+  color: rgb(255 255 255 / 0.94);
+  --systemPrimary: rgb(255 255 255 / 0.94);
+  --systemSecondary: rgb(255 255 255 / 0.66);
+  --systemTertiary: rgb(255 255 255 / 0.46);
+  --systemQuinary: rgb(255 255 255 / 0.12);
+  box-shadow: none;
+  -webkit-backdrop-filter: var(--miniPlayerGlassBlur);
+  backdrop-filter: var(--miniPlayerGlassBlur);
+}
+
+/* Music Composers trigger bar: white frosted glass in light mode, flat smoked Liquid Glass in dark mode. */
+.composer-glass-bar {
+  border: 1px solid rgb(255 255 255 / 0.8);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.82) 0%, rgb(248 250 252 / 0.72) 100%);
+  color: #111318;
+  --composer-bar-sub: rgb(17 19 24 / 0.65);
+  --composer-bar-action: rgb(17 19 24 / 0.75);
+  --composer-bar-badge: rgb(0 0 0 / 0.06);
+  --composer-bar-badge-ring: rgb(0 0 0 / 0.08);
+  --composer-bar-sheen: rgb(255 255 255 / 0.75);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    inset 0 0 0 1px rgb(255 255 255 / 0.5),
+    0 10px 28px rgb(15 23 42 / 0.09),
+    0 2px 8px rgb(15 23 42 / 0.05);
+  -webkit-backdrop-filter: blur(24px) saturate(165%) brightness(1.04);
+  backdrop-filter: blur(24px) saturate(165%) brightness(1.04);
+}
+
+.composer-glass-bar:hover {
+  border-color: #ffffff;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.92) 0%, rgb(248 250 252 / 0.84) 100%);
+}
+
+:root[data-theme='dark'] .composer-glass-bar {
+  border: none;
+  background: var(--miniPlayerGlassBg);
+  color: rgb(255 255 255 / 0.94);
+  --composer-bar-sub: rgb(255 255 255 / 0.62);
+  --composer-bar-action: rgb(255 255 255 / 0.78);
+  --composer-bar-badge: rgb(255 255 255 / 0.1);
+  --composer-bar-badge-ring: rgb(255 255 255 / 0.14);
+  --composer-bar-sheen: rgb(255 255 255 / 0.1);
+  box-shadow: none;
+  -webkit-backdrop-filter: var(--miniPlayerGlassBlur);
+  backdrop-filter: var(--miniPlayerGlassBlur);
+}
+
+:root[data-theme='dark'] .composer-glass-bar:hover {
+  background: rgb(38 38 46 / 0.72);
+}
+
+/* Clean borderless text language & composer buttons matching Lyrics / Song Info controls (no circles or pill borders). */
+.ott-lang-pill,
+.ott-composer-pill {
   border: none;
   background: transparent;
   transition:
@@ -303,7 +364,8 @@
     transform 0.15s ease-in;
 }
 
-.ott-lang-pill::after {
+.ott-lang-pill::after,
+.ott-composer-pill::after {
   content: '';
   position: absolute;
   left: 10px;
@@ -319,28 +381,113 @@
     opacity 0.2s ease;
 }
 
-.ott-lang-pill:active {
+.ott-lang-pill:active,
+.ott-composer-pill:active {
   transform: scale(0.95);
 }
 
-.ott-lang-pill--dark {
+.ott-lang-pill--dark,
+.ott-composer-pill--dark {
   color: rgb(255 255 255 / 0.56);
 }
 
 .ott-lang-pill--dark:hover,
-.ott-lang-pill--dark:focus-visible {
+.ott-lang-pill--dark:focus-visible,
+.ott-composer-pill--dark:hover,
+.ott-composer-pill--dark:focus-visible {
   background: rgb(255 255 255 / 0.08);
   color: rgb(255 255 255 / 0.96);
   outline: none;
 }
 
-.ott-lang-pill--dark[data-active='true'] {
+.ott-lang-pill--dark[data-active='true'],
+.ott-composer-pill--dark[data-active='true'] {
   color: #ffffff;
 }
 
-.ott-lang-pill--dark[data-active='true']::after {
+.ott-lang-pill--dark[data-active='true']::after,
+.ott-composer-pill--dark[data-active='true']::after {
   transform: scaleX(1);
   opacity: 0.95;
+}
+
+/* Flat paper-thin Apple frosted glass circular platter for card Play & Three-Dot controls */
+.apple-glass-btn {
+  background: rgb(28 28 32 / 0.38);
+  border: none;
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: none;
+  color: #ffffff;
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.apple-glass-btn:hover,
+.apple-glass-btn:focus-visible {
+  background: rgb(28 28 32 / 0.58);
+  border: none;
+  box-shadow: none;
+  transform: scale(1.05);
+}
+
+.apple-glass-btn:active {
+  transform: scale(0.95);
+}
+
+.apple-glass-btn--active {
+  background: rgb(28 28 32 / 0.58);
+  border: none;
+  box-shadow: none;
+}
+
+/* Flat paper-thin translucent glass styling applied directly to foreground glyphs, bars, knobs, and text (no borders/outlines/shadows) */
+.liquid-glass-text {
+  color: rgb(255 255 255 / 0.65);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+
+.liquid-glass-text-sub {
+  color: rgb(255 255 255 / 0.48);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+
+.liquid-glass-glyph {
+  color: rgb(255 255 255 / 0.42);
+  filter: none;
+}
+
+.liquid-glass-glyph svg {
+  fill: rgb(255 255 255 / 0.42);
+  stroke: none;
+  transition: fill 0.15s ease;
+}
+
+.liquid-glass-glyph:hover svg {
+  fill: rgb(255 255 255 / 0.68);
+}
+
+.liquid-glass-bar-track {
+  background: rgb(255 255 255 / 0.14);
+  border: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(180%);
+}
+
+.liquid-glass-bar-fill {
+  background: rgb(255 255 255 / 0.42);
+  box-shadow: none;
+}
+
+.liquid-glass-knob {
+  background: #c8c8cc;
+  border: none;
+  box-shadow: none;
 }
 
 .ott-lang-pill--adaptive {
@@ -680,6 +827,63 @@
   }
 }
 
+/* Apple Music-inspired multi-layer blurred original album artwork fluid motion */
+@keyframes dab-art-flow-1 {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1.36) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(5%, 3%, 0) scale(1.48) rotate(14deg);
+  }
+  66% {
+    transform: translate3d(-3%, 5%, 0) scale(1.42) rotate(-10deg);
+  }
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.36) rotate(0deg);
+  }
+}
+
+@keyframes dab-art-flow-2 {
+  0% {
+    transform: translate3d(6%, 4%, 0) scale(-1.48, 1.48) rotate(0deg);
+  }
+  40% {
+    transform: translate3d(-6%, -4%, 0) scale(-1.62, 1.54) rotate(-22deg);
+  }
+  75% {
+    transform: translate3d(4%, -5%, 0) scale(-1.52, 1.6) rotate(16deg);
+  }
+  100% {
+    transform: translate3d(6%, 4%, 0) scale(-1.48, 1.48) rotate(0deg);
+  }
+}
+
+@keyframes dab-art-flow-3 {
+  0% {
+    transform: translate3d(0%, 5%, 0) scale(1.52) rotate(-8deg);
+  }
+  50% {
+    transform: translate3d(-5%, -6%, 0) scale(1.68) rotate(18deg);
+  }
+  100% {
+    transform: translate3d(0%, 5%, 0) scale(1.52) rotate(-8deg);
+  }
+}
+
+.dab-art-layer {
+  will-change: transform, opacity;
+}
+
+.dab-root[data-paused] .dab-art-layer {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dab-art-layer {
+    animation: none !important;
+  }
+}
+
 /* CinematicLanguageSelector spotlight reveal, slow Ken Burns breathing, and title animations */
 @keyframes cls-ken-burns {
   0% {
@@ -822,6 +1026,22 @@
   }
 }
 
+@keyframes ott-composer-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ott-composer-reveal {
+  animation: ott-composer-reveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
 .ott-actor-enter {
   animation: ott-actor-enter 0.85s cubic-bezier(0.22, 1, 0.36, 1) var(--ott-delay, 0ms) both;
 }
@@ -853,22 +1073,26 @@
   opacity: 1;
 }
 
-/* Specific language selected: emphasize corresponding actor in rich natural color & rim light */
-.ott-actor-cutout[data-actor-state='illuminated'] {
+/* Specific language/composer selected: emphasize in rich natural color & rim light */
+.ott-actor-cutout[data-actor-state='illuminated'],
+.ott-actor-cutout[data-composer-state='illuminated'] {
   filter: brightness(1.08) contrast(1.04) saturate(1.12)
     drop-shadow(0 0 26px rgb(var(--ott-glow, 255 255 255) / 0.5))
     drop-shadow(0 16px 28px rgb(0 0 0 / 0.82));
   opacity: 1;
 }
 
-/* Non-selected actors remain subtly visible in moody cool monochrome silhouette (matching OTT reference) */
-.ott-actor-cutout[data-actor-state='dimmed'] {
+/* Non-selected actors/composers remain subtly visible in moody cool monochrome silhouette (matching OTT reference) */
+.ott-actor-cutout[data-actor-state='dimmed'],
+.ott-actor-cutout[data-composer-state='dimmed'] {
   filter: brightness(0.32) grayscale(0.92) contrast(1.14) drop-shadow(0 10px 22px rgb(0 0 0 / 0.8));
   opacity: 0.66;
 }
 
 .ott-actor-cutout[data-actor-state='dimmed']:hover,
-.ott-actor-cutout[data-actor-state='dimmed']:focus-visible {
+.ott-actor-cutout[data-actor-state='dimmed']:focus-visible,
+.ott-actor-cutout[data-composer-state='dimmed']:hover,
+.ott-actor-cutout[data-composer-state='dimmed']:focus-visible {
   filter: brightness(0.68) grayscale(0.35) contrast(1.06) drop-shadow(0 12px 24px rgb(0 0 0 / 0.75));
   opacity: 0.9;
 }
@@ -896,7 +1120,8 @@
   .cls-title-reveal,
   .cls-ensemble-in,
   .ott-actor-enter,
-  .ott-actor-float {
+  .ott-actor-float,
+  .ott-composer-reveal {
     animation: none !important;
   }
 

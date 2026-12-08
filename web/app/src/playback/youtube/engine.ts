@@ -64,6 +64,13 @@ export interface AvailableVideo {
   heights: StandardQualityTier[];
   /** Highest native source frame rate offered by the video (never artificially upscaled). */
   maxFps: number;
+  /** Canonical YouTube metadata for strict official MV vs lyric/audio/visualizer verification. */
+  title?: string | null;
+  channel?: string | null;
+  channelId?: string | null;
+  description?: string | null;
+  durationSec?: number | null;
+  isLive?: boolean;
 }
 
 /** A music video's picture: a video-only DASH manifest over the same response's direct URLs. */
@@ -376,11 +383,18 @@ export class YouTubeEngine {
     if (!resolved) return null;
     const parsed = this.inspectVideoFormats(resolved.info);
     if (!parsed) return null;
+    const basic = resolved.info.basic_info;
     return {
       videoId: resolved.videoId,
       aspect: parsed.aspect,
       heights: parsed.heights,
       maxFps: parsed.maxFps,
+      title: basic?.title ?? null,
+      channel: basic?.author ?? null,
+      channelId: basic?.channel_id ?? null,
+      description: basic?.short_description ?? null,
+      durationSec: typeof basic?.duration === 'number' && basic.duration > 0 ? basic.duration : null,
+      isLive: Boolean(basic?.is_live || basic?.is_live_content),
     };
   }
 
@@ -416,7 +430,12 @@ export class YouTubeEngine {
     const pot = usesWebPo(client) ? await botguard.mint(videoId) : undefined;
     const manifest = await info.toDash({
       // YouTube.js drops formats this predicate returns true for.
+      // Keep BOTH the official video's adaptive video ladder AND its own native audio tracks
+      // so Video Song mode plays video + original audio directly from the same official video stream.
       format_filter: (format) => {
+        if (format.has_audio && !format.has_video) {
+          return false;
+        }
         if (!format.has_video || format.has_audio || !format.width || !format.height) return true;
         const tier = standardQualityTier(format.width, format.height);
         if (!tier) return true;

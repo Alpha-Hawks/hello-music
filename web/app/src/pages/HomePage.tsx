@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { CinematicActorsHero } from '@/components/music/CinematicActorsHero';
+import { CinematicComposersShowcase } from '@/components/music/CinematicComposersShowcase';
+import { LanguageMoodAlbums } from '@/components/music/LanguageMoodAlbums';
 import { SearchField } from '@/components/music/SearchField';
 import { SongDiscoveryShelf } from '@/components/music/SongDiscoveryShelf';
 import { UnifiedCinematicLanguageSelector } from '@/components/music/UnifiedCinematicLanguageSelector';
@@ -103,14 +105,13 @@ export default function HomePage() {
   };
 
   const hasSongs = totalSongsInSections(sections) > 0;
-  const sourceTitle = languageLabel ? `${languageLabel} Discovery` : 'Home';
 
   return (
     <>
       <CinematicActorsHero onOpenExplorer={() => setExploreOpen(true)} />
       <UnifiedCinematicLanguageSelector open={exploreOpen} onClose={() => setExploreOpen(false)} />
 
-      <div className="flex justify-center px-(--body-gutter) pt-5 pb-2 max-sm:px-4" data-home-search-bar>
+      <div className="flex justify-center px-(--body-gutter) pt-5 pb-4 max-sm:px-4" data-home-search-bar>
         <SearchField
           initial=""
           onSearch={(q) => {
@@ -118,6 +119,8 @@ export default function HomePage() {
           }}
         />
       </div>
+
+      <CinematicComposersShowcase onOpenExplorer={() => setExploreOpen(true)} />
 
       {activeError ? (
         <LoadError error={activeError} onRetry={retryActive} />
@@ -160,6 +163,10 @@ export default function HomePage() {
         </section>
       ) : (
         <div className="transition-opacity duration-200" data-home-discovery-feed>
+          {!isAllLanguages && languageLabel && (
+            <LanguageMoodAlbums selected={selected} languageLabel={languageLabel} />
+          )}
+
           {sections && sections.madeForYou.length > 0 && (
             <SongDiscoveryShelf
               title="Made for You"
@@ -193,15 +200,6 @@ export default function HomePage() {
               subtitle={languageLabel}
               tracks={sections.popular}
               source={{ title: `Popular Right Now${languageLabel ? ` • ${languageLabel}` : ''}`, type: 'home' }}
-            />
-          )}
-
-          {sections && sections.discover.length > 0 && (
-            <SongDiscoveryShelf
-              title="Discover More"
-              subtitle={languageLabel}
-              tracks={sections.discover}
-              source={{ title: sourceTitle, type: 'home' }}
             />
           )}
         </div>

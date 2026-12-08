@@ -23,6 +23,7 @@ import { artworkAtPixels } from '@/lib/artwork';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import {
+  retryVideoDiscovery,
   toggleVideoMode,
   useCanShowVideo,
   useHasVideo,
@@ -55,25 +56,38 @@ function useBrowserFullScreen(): boolean {
 }
 
 /** The seek line under the track's names: thicker on hover, with the times beneath its ends. */
-function Scrubber() {
+function Scrubber({ glass = false }: { glass?: boolean }) {
   const { bar, elapsed, remaining, mixLabel, dragging, handlers } = useScrubber();
   return (
     <div className="group/scrub mt-[clamp(8px,1.4vh,16px)]" data-dragging={dragging || undefined}>
       {/* A taller hit area than the line it carries, with Apple's white playhead knob on the line. */}
       <div className="group/hit relative flex h-5 cursor-pointer touch-none items-center [--progress:0]" {...handlers}>
         <div
-          className="relative h-[5px] flex-1 overflow-hidden rounded-[999px] bg-quaternary transition-[height] duration-120 ease-in group-hover/hit:h-[7px] group-data-dragging/scrub:h-[7px]"
+          className={`relative h-[6px] flex-1 overflow-hidden rounded-[999px] transition-[height] duration-120 ease-in group-hover/hit:h-[8px] group-data-dragging/scrub:h-[8px] ${
+            glass ? 'liquid-glass-bar-track' : 'bg-quaternary'
+          }`}
           aria-hidden="true"
         >
           <MixWindowHighlight />
-          <div ref={bar} className="relative size-full origin-left scale-x-(--progress) bg-primary [--progress:0]" />
+          <div
+            ref={bar}
+            className={`relative size-full origin-left scale-x-(--progress) rounded-[999px] [--progress:0] ${
+              glass ? 'liquid-glass-bar-fill' : 'bg-primary'
+            }`}
+          />
         </div>
         <span
-          className="pointer-events-none absolute top-1/2 left-[calc(var(--progress)*100%)] size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#fff] shadow-[0_1px_4px_rgb(0_0_0/0.4)] transition-[scale] duration-120 group-hover/hit:scale-115 group-data-dragging/scrub:scale-115"
+          className={`pointer-events-none absolute top-1/2 left-[calc(var(--progress)*100%)] size-4 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[scale] duration-120 group-hover/hit:scale-115 group-data-dragging/scrub:scale-115 ${
+            glass ? 'liquid-glass-knob' : 'bg-[#fff] shadow-[0_1px_4px_rgb(0_0_0/0.4)]'
+          }`}
           aria-hidden="true"
         />
       </div>
-      <div className="relative mt-1 flex justify-between type-[600_13px/16px] tabular-nums text-tertiary">
+      <div
+        className={`relative mt-1 flex justify-between type-[600_12px/15px] tabular-nums ${
+          glass ? 'liquid-glass-text-sub' : 'text-tertiary'
+        }`}
+      >
         <span ref={elapsed} />
         <span ref={mixLabel} className="pointer-events-none absolute inset-x-0 text-center text-secondary opacity-0" aria-hidden="true">
           Mixing
@@ -85,13 +99,14 @@ function Scrubber() {
 }
 
 const transportButton =
-  'grid place-items-center rounded-full transition-[background-color,scale] duration-100 ease-in enabled:hover:bg-quinary enabled:active:scale-90 disabled:opacity-40';
+  'grid place-items-center rounded-full transition-[background-color,scale,color] duration-100 ease-in enabled:hover:bg-quinary enabled:active:scale-90 disabled:opacity-40';
 // Shuffle and repeat, when on: full white on the mesh, where red would clash.
 const toggle = `${transportButton} size-9 text-tertiary aria-pressed:text-primary`;
 const skip = `${transportButton} size-14 text-primary`;
+const glassIcon = 'liquid-glass-glyph';
 
 /** Shuffle, previous, play/pause, next, repeat. No volume: the pill keeps that. */
-function Transport() {
+function Transport({ glass = false }: { glass?: boolean }) {
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
   const hasNext = usePlayer((s) => s.index + 1 < s.queue.length || s.repeat !== 'off' || (s.autoplay && s.index >= 0));
@@ -101,20 +116,40 @@ function Transport() {
 
   return (
     <div className="mx-auto mt-[clamp(4px,0.9vh,10px)] mb-0 flex h-14 w-[min(100%,360px)] items-center justify-between">
-      <button className={toggle} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
+      <button
+        className={`${toggle}${glass ? ` ${glassIcon}` : ''}`}
+        aria-label="Shuffle"
+        aria-pressed={shuffle}
+        onClick={toggleShuffle}
+      >
         <ShuffleIcon size={30} />
       </button>
-      <button className={skip} disabled={!hasTrack} aria-label="Previous" onClick={previous}>
+      <button
+        className={`${skip}${glass ? ` ${glassIcon}` : ''}`}
+        disabled={!hasTrack}
+        aria-label="Previous"
+        onClick={previous}
+      >
         <BackwardIcon size={46} />
       </button>
-      <button className={`${transportButton} size-16 text-primary`} disabled={!hasTrack} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+      <button
+        className={`${transportButton} size-16 ${glass ? glassIcon : 'text-primary'}`}
+        disabled={!hasTrack}
+        aria-label={playing ? 'Pause' : 'Play'}
+        onClick={togglePlay}
+      >
         {playing ? <PauseIcon size={56} /> : <PlayIcon size={56} />}
       </button>
-      <button className={skip} disabled={!hasTrack || !hasNext} aria-label="Next" onClick={next}>
+      <button
+        className={`${skip}${glass ? ` ${glassIcon}` : ''}`}
+        disabled={!hasTrack || !hasNext}
+        aria-label="Next"
+        onClick={next}
+      >
         <ForwardIcon size={46} />
       </button>
       <button
-        className={toggle}
+        className={`${toggle}${glass ? ` ${glassIcon}` : ''}`}
         aria-label={repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat'}
         aria-pressed={repeat !== 'off'}
         onClick={cycleRepeat}
@@ -130,7 +165,7 @@ const chromeButton =
   'grid size-8 place-items-center rounded-full text-secondary transition-[background-color,color] duration-100 ease-in hover:bg-quinary hover:text-primary';
 const chrome = `absolute z-1 ${chromeButton}`;
 const actionButton =
-  'inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2 type-[600_13px/16px] text-secondary transition-[background-color,color,transform] duration-150 ease-in hover:bg-quinary hover:text-primary active:scale-95 max-sm:px-1.5 max-sm:type-[600_12px/14px]';
+  'inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2 type-[600_12px/15px] text-secondary transition-[background-color,color,transform] duration-150 ease-in hover:bg-quinary hover:text-primary active:scale-95 max-sm:px-1.5 max-sm:type-[600_11px/14px]';
 const artworkLayer = 'absolute inset-0 size-full rounded-[inherit] object-cover opacity-0 transition-opacity duration-300 ease-in';
 
 /** How long the pointer can rest before a playing music video hides its controls. */
@@ -313,7 +348,7 @@ export function FullScreenPlayer() {
       <div
         className={
           theater
-            ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-opacity duration-300${hidden}`
+            ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.55),rgb(0_0_0/0.2)_55%,transparent)] px-6 pt-28 pb-16 transition-opacity duration-300 max-sm:px-4 max-sm:pb-14${hidden}`
             : `grid h-full items-center justify-center gap-x-[clamp(40px,6vw,120px)] px-[clamp(24px,6vw,120px)] ${column ? 'py-10' : 'py-3'} max-md:px-6 max-md:pb-18 ${
                 column
                   ? 'grid-cols-[var(--art)_minmax(0,34vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
@@ -324,7 +359,9 @@ export function FullScreenPlayer() {
       >
         <section
           className={
-            theater ? 'flex w-[min(720px,100%)] min-w-0 flex-col' : `flex w-(--art) min-w-0 flex-col${column ? ' max-md:order-2 max-md:w-full' : ''}`
+            theater
+              ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
+              : `flex w-(--art) min-w-0 flex-col${column ? ' max-md:order-2 max-md:w-full' : ''}`
           }
           aria-label="Player"
         >
@@ -368,20 +405,22 @@ export function FullScreenPlayer() {
             )}
           </div>
 
-          <div className={`flex items-center gap-3${theater ? '' : ' mt-[clamp(10px,1.6vh,18px)]'}${column ? ' max-md:mt-0' : ''}`}>
+          <div className={`relative z-1 flex items-center gap-2.5${theater ? '' : ' mt-[clamp(10px,1.6vh,18px)]'}${column ? ' max-md:mt-0' : ''}`}>
             {/* As the mini player's: the title opens the album, each credited name its artist. */}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex min-w-0 items-center">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <PageLink
-                  className={`min-w-0 max-w-full self-start truncate type-[700_20px/26px] ${pageLink}`}
+                  className={`min-w-0 max-w-full self-start truncate type-[700_17px/22px] tracking-[-0.01em] ${
+                    video ? 'liquid-glass-text' : 'text-primary'
+                  } ${pageLink}`}
                   href={albumHref(album?.id ?? null)}
                   resolve={() => albumPageFor(videoId, album, [title, artist].filter(Boolean).join(' '))}
                 >
                   {title}
                 </PageLink>
-                {track?.explicit && <ExplicitBadge size={14} />}
+                {track?.explicit && <ExplicitBadge size={13} />}
               </div>
-              <span className="truncate type-[600_20px/26px] text-secondary">
+              <span className={`truncate type-[500_14px/19px] ${video ? 'liquid-glass-text-sub' : 'text-secondary'}`}>
                 {artist && <Credits videoId={videoId} line={artist} artists={track?.artists ?? []} className={pageLink} />}
                 {artist && album?.name && ' — '}
                 {album?.name && (
@@ -398,21 +437,25 @@ export function FullScreenPlayer() {
             </div>
             <FavoriteButton
               videoId={nowPlaying.videoId}
-              className="grid size-8 flex-none place-items-center rounded-full bg-quinary text-primary hover:bg-quaternary"
-              size={18}
+              className={`grid size-7 flex-none place-items-center rounded-full ${
+                video ? 'bg-white/12 text-white/75 [backdrop-filter:blur(12px)] hover:bg-white/20 hover:text-white' : 'bg-quinary text-primary hover:bg-quaternary'
+              }`}
+              size={16}
             />
             {track && (
               <TrackMenu
                 track={track}
-                className="grid size-8 flex-none place-items-center rounded-full bg-quinary text-primary hover:bg-quaternary"
+                className={`grid size-7 flex-none place-items-center rounded-full ${
+                  video ? 'bg-white/12 text-white/75 [backdrop-filter:blur(12px)] hover:bg-white/20 hover:text-white' : 'bg-quinary text-primary hover:bg-quaternary'
+                }`}
                 placement="above-end"
               />
             )}
           </div>
 
-          <Scrubber />
-          <Transport />
-          <InlineVolumeBar className="mt-[clamp(6px,1vh,12px)]" />
+          <Scrubber glass={video} />
+          <Transport glass={video} />
+          <InlineVolumeBar glass={video} className="mt-[clamp(6px,1vh,12px)]" />
         </section>
 
         {showLyrics && (
@@ -480,10 +523,18 @@ export function FullScreenPlayer() {
         )}
         {!videoRequested && videoError && videoStatus !== 'unavailable' && (
           <div
-            className="inline-flex items-center gap-1.5 rounded-pill bg-black/45 px-2.5 py-1 type-[500_12px/16px] text-secondary [backdrop-filter:blur(12px)]"
+            className="inline-flex items-center gap-2 rounded-pill bg-black/45 px-2.5 py-1 type-[500_12px/16px] text-secondary [backdrop-filter:blur(12px)]"
             role="status"
           >
             <span>{videoError}</span>
+            <button
+              type="button"
+              className="cursor-pointer rounded-pill bg-white/10 px-2 py-0.5 type-[600_11px/14px] text-primary transition-colors hover:bg-white/20"
+              data-video-retry
+              onClick={retryVideoDiscovery}
+            >
+              Retry
+            </button>
           </div>
         )}
       </div>

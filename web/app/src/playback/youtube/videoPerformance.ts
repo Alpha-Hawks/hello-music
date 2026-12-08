@@ -738,14 +738,31 @@ export class AdaptiveAbrController {
 
 // ---- Smooth Vsync-Friendly Audio-Video Synchronization ------------------------------------
 
-/** Imperceptible deadzone (60ms): preserves exact 1:1 display frame cadence on 24/30/60/120 FPS video. */
-export const AV_SYNC_DEADZONE_SEC = 0.06;
-/** Past this threshold (450ms), perform a controlled seek instead of stretching playbackRate. */
-export const AV_SYNC_SEEK_THRESHOLD_SEC = 0.45;
+/** Imperceptible deadzone (100ms): preserves exact 1:1 display frame cadence on 24/30/60/120 FPS video. */
+export const AV_SYNC_DEADZONE_SEC = 0.1;
+/** Past this threshold (250ms), perform a controlled resynchronization seek instead of stretching playbackRate. */
+export const AV_SYNC_SEEK_THRESHOLD_SEC = 0.25;
+/** Past this threshold (600ms), pause both briefly and resync until both media elements are ready. */
+export const AV_SYNC_HARD_RESYNC_SEC = 0.6;
 /** Minimum spacing between automatic drift-recovery seeks to prevent decode pipeline flushing loops. */
-export const AV_SYNC_SEEK_COOLDOWN_MS = 1_500;
+export const AV_SYNC_SEEK_COOLDOWN_MS = 1_200;
 /** Max subtle rate adjustment (±4%) so frame pacing stays smooth without audible/visual judder. */
 export const AV_SYNC_MAX_RATE_NUDGE = 0.04;
+
+/** Maps an audio timeline position to the corresponding video timeline position using a verified offset. */
+export function computeTargetVideoTime(
+  audioTime: number,
+  syncOffsetSec = 0,
+  videoDurationSec?: number | null,
+): number {
+  const safeAudio = Number.isFinite(audioTime) ? Math.max(0, audioTime) : 0;
+  const safeOffset = Number.isFinite(syncOffsetSec) ? syncOffsetSec : 0;
+  const raw = Math.max(0, safeAudio + safeOffset);
+  if (videoDurationSec !== undefined && videoDurationSec !== null && Number.isFinite(videoDurationSec) && videoDurationSec > 0) {
+    return Math.min(raw, Math.max(0, videoDurationSec - 0.05));
+  }
+  return raw;
+}
 
 export interface SyncInput {
   audioTime: number;
@@ -757,22 +774,27 @@ export interface SyncInput {
   nowMs: number;
   lastSeekAtMs: number;
   forceSeek?: boolean;
+  /** Verified audio-to-video offset in seconds (videoTime = audioTime + syncOffsetSec). Defaults to 0. */
+  syncOffsetSec?: number;
+  /** Known video duration in seconds, used to clamp targets cleanly for shorter/longer official MVs. */
+  videoDurationSec?: number | null;
 }
 
 export interface SyncAdjustment {
-  action: 'none' | 'nudge' | 'seek';
+  action: 'none' | 'nudge' | 'seek' | 'resync';
   playbackRate: number;
   targetTime?: number;
   driftSec: number;
 }
 
 export function computeSyncAdjustment(input: SyncInput): SyncAdjustment {
-  const driftSec = input.videoTime - input.audioTime;
+  const targetVideoTime = computeTargetVideoTime(input.audioTime, input.syncOffsetSec ?? 0, input.videoDurationSec);
+  const driftSec = input.videoTime - targetVideoTime;
   const absDrift = Math.abs(driftSec);
 
   if (input.audioPaused) {
     if (absDrift > AV_SYNC_DEADZONE_SEC) {
-      return { action: 'seek', targetTime: input.audioTime, playbackRate: input.audioRate, driftSec };
+      return { action: 'seek', targetTime: targetVideoTime, playbackRate: input.audioRate, driftSec };
     }
     return { action: 'none', playbackRate: input.audioRate, driftSec };
   }
@@ -780,7 +802,7 @@ export function computeSyncAdjustment(input: SyncInput): SyncAdjustment {
   // Explicit user seek (scrubbing): align immediately and accurately
   if (input.forceSeek) {
     if (absDrift > 0.03) {
-      return { action: 'seek', targetTime: input.audioTime, playbackRate: input.audioRate, driftSec };
+      return { action: 'seek', targetTime: targetVideoTime, playbackRate: input.audioRate, driftSec };
     }
     return { action: 'none', playbackRate: input.audioRate, driftSec };
   }
@@ -790,22 +812,27 @@ export function computeSyncAdjustment(input: SyncInput): SyncAdjustment {
     return { action: 'none', playbackRate: input.audioRate, driftSec };
   }
 
-  // Within imperceptible deadzone: lock exact 1.0x native frame pacing
+  // Within imperceptible deadzone (< 100ms): lock exact 1.0x native frame pacing
   if (absDrift <= AV_SYNC_DEADZONE_SEC) {
     return { action: 'none', playbackRate: input.audioRate, driftSec };
   }
 
-  // Large drift: controlled seek with cooldown guard
+  // Significant drift (> 250ms): controlled resynchronization with cooldown guard
   if (absDrift > AV_SYNC_SEEK_THRESHOLD_SEC) {
     if (input.nowMs - input.lastSeekAtMs >= AV_SYNC_SEEK_COOLDOWN_MS) {
-      return { action: 'seek', targetTime: input.audioTime, playbackRate: input.audioRate, driftSec };
+      return {
+        action: absDrift >= AV_SYNC_HARD_RESYNC_SEC ? 'resync' : 'seek',
+        targetTime: targetVideoTime,
+        playbackRate: input.audioRate,
+        driftSec,
+      };
     }
     const maxNudge = driftSec > 0 ? -AV_SYNC_MAX_RATE_NUDGE : AV_SYNC_MAX_RATE_NUDGE;
     return { action: 'nudge', playbackRate: input.audioRate * (1 + maxNudge), driftSec };
   }
 
-  // Moderate drift (60ms..450ms): gentle proportional rate adjustment (max ±4%)
-  const nudge = Math.max(-AV_SYNC_MAX_RATE_NUDGE, Math.min(AV_SYNC_MAX_RATE_NUDGE, -driftSec * 0.12));
+  // Moderate drift (100ms..250ms): gentle proportional rate adjustment (max ±4%)
+  const nudge = Math.max(-AV_SYNC_MAX_RATE_NUDGE, Math.min(AV_SYNC_MAX_RATE_NUDGE, -driftSec * 0.16));
   return { action: 'nudge', playbackRate: input.audioRate * (1 + nudge), driftSec };
 }
 

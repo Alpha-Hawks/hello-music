@@ -79,17 +79,17 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
   return (
     <div className="relative w-[min(492px,100%)]">
       <form
-        className="relative flex items-center"
+        className="glass-pill relative flex items-center rounded-pill"
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
           pick(active >= 0 ? options[active] : undefined);
         }}
       >
-        <Search size={15} strokeWidth={2.4} className="pointer-events-none absolute left-2.5 text-secondary" aria-hidden="true" />
+        <Search size={15} strokeWidth={2.4} className="pointer-events-none absolute left-3 text-secondary" aria-hidden="true" />
         <input
           ref={input}
-          className="h-[38px] w-full rounded-pill border border-search-border bg-page pt-1.5 pr-[30px] pb-[5px] pl-7 type-body text-primary placeholder:text-tertiary [&::-webkit-search-cancel-button]:hidden"
+          className="h-[38px] w-full rounded-pill border-0 bg-transparent pt-1.5 pr-[30px] pb-[5px] pl-8 type-body text-primary placeholder:text-tertiary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
           type="search"
           value={value}
           placeholder="Artists, Songs, Lyrics, and More"
@@ -137,7 +137,7 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
         // The dropdown: glass sheet directly beneath the search bar.
         <ul
           id={listId}
-          className="absolute top-[calc(100%+4px)] left-0 z-(--z-contextual-menus) max-h-[min(700px,70vh)] w-[min(100%,380px)] overflow-y-auto rounded-[10px] border border-[#00000033] bg-thick-material py-1.5 shadow-[inset_0_0_0_1px_#ffffff33,0_8px_40px_#0000008c] [backdrop-filter:blur(60px)_saturate(2.2)]"
+          className="search-glass-dropdown absolute top-[calc(100%+6px)] left-0 z-(--z-contextual-menus) max-h-[min(700px,70vh)] w-[min(100%,380px)] overflow-y-auto rounded-[14px] py-1.5"
           role="listbox"
         >
           {isEmpty && (
@@ -174,13 +174,13 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
                   </div>
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate type-body">{t.title}</span>
-                    <span className="mt-px truncate type-callout text-secondary group-data-active/option:text-white">
+                    <span className="mt-px truncate type-callout text-secondary">
                       {artists || 'Song'}
                     </span>
                   </div>
                   <button
                     type="button"
-                    className="grid size-7 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/option:opacity-100 group-data-active/option:text-white focus-visible:opacity-100 hover:bg-quinary group-data-active/option:hover:bg-white/20"
+                    className="grid size-7 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/option:opacity-100 focus-visible:opacity-100 hover:bg-quaternary hover:text-primary"
                     aria-label={`Remove ${t.title} from recent searches`}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={(e) => {
@@ -211,7 +211,7 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
                 <>
                   <Search size={13} strokeWidth={2.4} aria-hidden="true" />
                   <span className="truncate">
-                    <span className="text-primary group-data-active/option:text-white">{option.typed}</span>
+                    <span className="text-primary">{option.typed}</span>
                     <span>{option.rest}</span>
                   </span>
                 </>
@@ -226,13 +226,13 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
                   </div>
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate type-body">{option.item.title}</span>
-                    <span className="mt-px truncate type-callout text-secondary group-data-active/option:text-white">{option.item.subtitle || kindLabel(option.item.kind)}</span>
+                    <span className="mt-px truncate type-callout text-secondary">{option.item.subtitle || kindLabel(option.item.kind)}</span>
                   </div>
                   {playable && item && (
                     <TrackMenu
                       track={toTrack(item)}
                       onOpenChange={onMenuOpenChange}
-                      className="grid size-7 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/option:opacity-100 group-data-active/option:text-white focus-visible:opacity-100 hover:bg-quinary group-data-active/option:hover:bg-white/20 data-open:opacity-100"
+                      className="grid size-7 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/option:opacity-100 focus-visible:opacity-100 hover:bg-quaternary hover:text-primary data-open:opacity-100"
                     />
                   )}
                 </>
@@ -246,8 +246,8 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
   );
 }
 
-// A suggestion row; hover or keyboard selection paints it in the key colour, white text.
-const optionRow = 'group/option mx-1.5 cursor-default rounded-[3px] data-active:bg-key-bg data-active:text-white';
+// A suggestion row; hover or keyboard selection uses a subtle neutral glass tint (no bright red highlight).
+const optionRow = 'group/option mx-1.5 cursor-pointer rounded-[8px] transition-colors data-active:bg-quinary';
 const hint = `${optionRow} grid grid-cols-[16px_minmax(0,1fr)] items-center p-1 type-body text-secondary`;
 const lockup = `${optionRow} mt-1.5 grid items-center gap-x-2.5 p-1.5`;
 const lockupCols = 'grid-cols-[46px_minmax(0,1fr)]';

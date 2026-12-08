@@ -99,27 +99,28 @@ void main() {
   // Soft fluid wave modulation for natural atmospheric diffusion.
   float wave = 0.5 + 0.5 * sin(q.x * 1.45 - q.y * 1.25 + t * 0.22);
 
-  vec3 col = mix(cBase, cDeep, 0.55 + 0.25 * wave);
-  col = mix(col, cDom,  clamp(w1 * 0.88, 0.0, 0.92));
-  col = mix(col, cSec,  clamp(w2 * 0.82, 0.0, 0.88));
-  col = mix(col, cTer,  clamp(w4 * 0.74, 0.0, 0.82));
+  vec3 col = mix(cBase, cDeep, 0.34 + 0.22 * wave);
+  col = mix(col, cDom,  clamp(w1 * 0.92, 0.0, 0.95));
+  col = mix(col, cSec,  clamp(w2 * 0.86, 0.0, 0.90));
+  col = mix(col, cTer,  clamp(w4 * 0.78, 0.0, 0.85));
 
-  // Soft screen-like bloom for accent & bright highlight regions (never harsh neon).
-  vec3 accLight = cAcc * (w3 * (0.58 + 0.18 * uIntensity));
-  vec3 hiLight  = cHi  * (w5 * (0.34 + 0.14 * uIntensity));
-  col = col + accLight * (vec3(1.0) - col) * 0.85;
-  col = col + hiLight  * (vec3(1.0) - col) * 0.65;
+  // Luminous Apple Music-style screen bloom for accent & highlight regions.
+  vec3 accLight = cAcc * (w3 * (0.68 + 0.20 * uIntensity));
+  vec3 hiLight  = cHi  * (w5 * (0.44 + 0.16 * uIntensity));
+  col = col + accLight * (vec3(1.0) - col) * 0.90;
+  col = col + hiLight  * (vec3(1.0) - col) * 0.74;
 
-  // Deep cinematic shadow pocket keeps foreground artwork and white typography crisp.
-  col = mix(col, cShd, clamp(wShd * 0.36, 0.0, 0.42));
+  // Gentle shadow depth pocket preserves contrast without making the background muddy.
+  col = mix(col, cShd, clamp(wShd * 0.22, 0.0, 0.26));
 
-  // Gentle balanced edge vignette and subtle bottom lift protection.
-  float dist = length((vUv - vec2(0.5, 0.46)) * vec2(1.18, 1.12));
-  float vig = smoothstep(0.32, 1.18, dist);
-  col *= (1.0 - vig * 0.30);
+  // Soft balanced edge vignette.
+  float dist = length((vUv - vec2(0.5, 0.46)) * vec2(1.14, 1.08));
+  float vig = smoothstep(0.38, 1.22, dist);
+  col *= (1.0 - vig * 0.22);
 
-  // Soft filmic shoulder to prevent bright color clipping on pastel/high-key covers.
-  col = col / (vec3(1.0) + col * 0.16);
+  // Lift richness subtly and apply gentle filmic shoulder to prevent bright clipping.
+  col *= 1.12;
+  col = col / (vec3(1.0) + col * 0.10);
   vec3 srgb = toSrgb(col);
 
   // Triangular dithering removes visible banding across 4K displays.

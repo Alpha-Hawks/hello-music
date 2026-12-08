@@ -204,11 +204,17 @@ export function bestTrackArtwork(
   const seen = new Set<string>();
 
   if (primary) {
-    seen.add(primary);
     const isGoogle = GOOGLE_CDN.test(primary);
     const dimMatch = primary.match(/=w(\d+)-h(\d+)/);
     const w = dimMatch ? Number(dimMatch[1]) : isGoogle ? 544 : 480;
     const h = dimMatch ? Number(dimMatch[2]) : isGoogle ? 544 : 360;
+    const primaryIsSquareGoogle = isGoogle && Math.abs(w / h - 1) <= 0.12;
+    // Preserve the song's exact original square cover identity whenever already present
+    // (resolution is upgraded on its own host via highResArtwork/sizedArtwork without swapping covers).
+    if (primaryIsSquareGoogle || APPLE_CDN.test(primary)) {
+      return primary;
+    }
+    seen.add(primary);
     candidates.push({ url: primary, width: w, height: h });
   }
 

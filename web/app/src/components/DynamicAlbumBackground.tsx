@@ -14,9 +14,9 @@ export interface DynamicAlbumBackgroundProps {
 }
 
 const VARIANT_CONFIG: Record<DynamicAlbumBackgroundVariant, { filter: string; opacity: number; vignette: number }> = {
-  fullscreen: { filter: 'blur(52px) saturate(1.22) brightness(1.08)', opacity: 1, vignette: 0.28 },
-  panel: { filter: 'blur(28px) saturate(1.18) brightness(1.05)', opacity: 0.62, vignette: 0.24 },
-  pill: { filter: 'blur(20px) saturate(1.18) brightness(1.04)', opacity: 0.52, vignette: 0.18 },
+  fullscreen: { filter: 'blur(54px) saturate(1.42) brightness(1.16) contrast(1.06)', opacity: 1, vignette: 0.20 },
+  panel: { filter: 'blur(28px) saturate(1.24) brightness(1.08)', opacity: 0.66, vignette: 0.20 },
+  pill: { filter: 'blur(20px) saturate(1.22) brightness(1.06)', opacity: 0.56, vignette: 0.16 },
   page: { filter: 'blur(72px) saturate(1.25)', opacity: 1, vignette: 0 },
 };
 
@@ -110,7 +110,26 @@ export function DynamicAlbumBackground({
   const useWebgl = variant === 'fullscreen';
   const isPage = variant === 'page';
   const layers = isPage ? PAGE_LAYER_STYLES : LAYER_STYLES;
-  const veilUrl = useWebgl && (artworkUrl || fallbackArtworkUrl) ? artworkAtPixels((artworkUrl || fallbackArtworkUrl)!, 120) : null;
+  const rawArtUrl = artworkUrl || fallbackArtworkUrl || null;
+  const ambientArtUrl = useWebgl && rawArtUrl ? artworkAtPixels(rawArtUrl, 180) : null;
+
+  // Smooth song-to-song crossfade for the blurred original album artwork layers (zero black flashes)
+  const [artCrossfade, setArtCrossfade] = useState<{ current: string | null; prev: string | null }>({
+    current: ambientArtUrl,
+    prev: null,
+  });
+
+  useEffect(() => {
+    setArtCrossfade((s) => (s.current === ambientArtUrl ? s : { current: ambientArtUrl, prev: s.current }));
+  }, [ambientArtUrl]);
+
+  useEffect(() => {
+    if (!artCrossfade.prev) return;
+    const timer = setTimeout(() => {
+      setArtCrossfade((s) => ({ ...s, prev: null }));
+    }, 1150);
+    return () => clearTimeout(timer);
+  }, [artCrossfade.prev]);
 
   const rootStyle = {
     '--dab-base': rgbCss(palette.base),
@@ -148,25 +167,68 @@ export function DynamicAlbumBackground({
         ))}
       </div>
 
-      {/* Softly blurred original artwork veil infuses genuine cover textures into the flowing colors */}
-      {veilUrl && (
-        <img
-          key={veilUrl}
-          src={veilUrl}
-          alt=""
-          referrerPolicy="no-referrer"
-          decoding="async"
-          className="dab-veil absolute inset-0 size-full scale-125 object-cover opacity-0 mix-blend-soft-light blur-[56px] saturate-130 transition-opacity duration-1000 ease-out data-loaded:opacity-22"
-          onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
-        />
+      {/* Apple Music-inspired multi-layer blurred original album artwork reflection with smooth song crossfade */}
+      {artCrossfade.prev && (
+        <div
+          key={`prev-${artCrossfade.prev}`}
+          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-1000 ease-out"
+          data-art-crossfade="exiting"
+        >
+          <img
+            src={artCrossfade.prev}
+            alt=""
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="dab-art-layer absolute inset-0 size-full object-cover blur-[58px] saturate-[1.65] brightness-[1.18] contrast-[1.06] max-sm:blur-[38px]"
+            style={{ animation: 'dab-art-flow-1 24s ease-in-out infinite', opacity: 0.56 }}
+          />
+        </div>
+      )}
+      {artCrossfade.current && (
+        <div
+          key={`curr-${artCrossfade.current}`}
+          className="pointer-events-none absolute inset-0 opacity-100 transition-opacity duration-1000 ease-out"
+          data-art-crossfade="active"
+        >
+          {/* Layer A: Enlarged core original artwork reflection preserving true cover color geography */}
+          <img
+            src={artCrossfade.current}
+            alt=""
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="dab-art-layer dab-veil absolute inset-0 size-full object-cover opacity-0 blur-[56px] saturate-[1.65] brightness-[1.18] contrast-[1.06] transition-opacity duration-1000 ease-out data-loaded:opacity-[0.54] max-sm:blur-[36px]"
+            style={{ animation: 'dab-art-flow-1 24s ease-in-out infinite' }}
+            onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+          />
+          {/* Layer B: Counter-rotating mirrored artwork diffusion for organic liquid colour flow */}
+          <img
+            src={artCrossfade.current}
+            alt=""
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="dab-art-layer absolute inset-0 size-full object-cover opacity-0 mix-blend-screen blur-[74px] saturate-[1.85] brightness-[1.22] transition-opacity duration-1000 ease-out data-loaded:opacity-[0.34] max-sm:hidden"
+            style={{ animation: 'dab-art-flow-2 31s ease-in-out infinite' }}
+            onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+          />
+          {/* Layer C: Luminous atmospheric breathing highlight drift */}
+          <img
+            src={artCrossfade.current}
+            alt=""
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="dab-art-layer absolute inset-0 size-full object-cover opacity-0 mix-blend-soft-light blur-[66px] saturate-[1.9] brightness-[1.28] transition-opacity duration-1000 ease-out data-loaded:opacity-[0.42] max-sm:blur-[42px]"
+            style={{ animation: 'dab-art-flow-3 20s ease-in-out infinite' }}
+            onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+          />
+        </div>
       )}
 
-      {/* Balanced edge vignette + soft lower legibility scrim so white controls & titles stay crisp */}
+      {/* Soft edge vignette + gentle lower legibility scrim so foreground artwork & white controls stay sharp */}
       {vignette > 0 && (
         <div
           className="absolute inset-0"
           style={{
-            background: `radial-gradient(ellipse 88% 88% at 50% 46%, transparent 38%, rgb(0 0 0 / ${vignette}) 100%), linear-gradient(to top, rgb(0 0 0 / 0.24) 0%, transparent 45%)`,
+            background: `radial-gradient(ellipse 90% 90% at 50% 46%, transparent 42%, rgb(0 0 0 / ${vignette}) 100%), linear-gradient(to top, rgb(0 0 0 / 0.18) 0%, transparent 42%)`,
           }}
         />
       )}

@@ -2,7 +2,7 @@ import { detectExtension, type DetectedExtension } from '@hellomusic/shared/brid
 import { useQuery } from '@tanstack/react-query';
 import { config } from '@/config';
 import { queryClient } from '@/lib/queryClient';
-import { detectLocalBridge, setLocalProxyEnabled } from './localBridge';
+import { detectLocalBridge } from './localBridge';
 
 export type ExtensionStatus =
   | { state: 'checking' }
@@ -26,25 +26,15 @@ const SLOW_RECHECK_MS = 5000;
  * its own when the worker is back; a removed extension fails each call instead.
  */
 async function detect(): Promise<DetectedExtension | null> {
-  // Prefer a real installed browser extension when present so YouTube sign-in,
-  // Spotify, and Discord work; fall back to the server /__bridge otherwise.
   const known = queryClient.getQueryData<DetectedExtension | null>(extensionQueryKey) ?? null;
-  const knownReal = known && known.bridge.transport !== 'local' ? known : null;
-  const found = await detectExtension({ chromiumExtensionId: config.chromiumExtensionId });
-  if (found) {
-    setLocalProxyEnabled(false);
-    return found;
-  }
-  if (knownReal) {
-    const retried = await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 4000 });
-    if (retried) {
-      setLocalProxyEnabled(false);
-      return retried;
-    }
-    setLocalProxyEnabled(false);
-    return knownReal;
-  }
-  return detectLocalBridge();
+  // Prefer the real companion browser extension whenever installed (supports signed-in YouTube Music cookies).
+  const found = await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 800 });
+  if (found) return found;
+  // Fall back to the local dev proxy bridge when the browser extension is not installed.
+  const local = await detectLocalBridge();
+  if (local) return local;
+  if (!known) return null;
+  return (await detectExtension({ chromiumExtensionId: config.chromiumExtensionId, timeoutMs: 4000 })) ?? known;
 }
 
 /** Resolves the extension or local bridge once on demand (used before failing playback on startup). */

@@ -135,6 +135,15 @@ describe('Artwork resolution upgrades & regional Unicode matching', () => {
     expect(picked).toBe('https://lh3.googleusercontent.com/square=w226-h226-l90-rj');
   });
 
+  it('never replaces a song’s original square cover with a different URL from thumbnails even if larger', () => {
+    const original = 'https://lh3.googleusercontent.com/original-cover=w226-h226-l90-rj';
+    const picked = bestTrackArtwork(original, [
+      { url: 'https://lh3.googleusercontent.com/different-cover=w1200-h1200-l90-rj', width: 1200, height: 1200 },
+      { url: 'https://i.ytimg.com/vi/xyz/maxresdefault.jpg', width: 1280, height: 720 },
+    ]);
+    expect(picked).toBe(original);
+  });
+
   it('preserves Telugu and Hindi scripts in normalizeForMatch so regional songs never collide', () => {
     const telugu1 = normalizeForMatch('బుట్టబొమ్మ');
     const telugu2 = normalizeForMatch('సామజవరగమన');

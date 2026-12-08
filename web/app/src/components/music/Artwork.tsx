@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { invalidateAlbumArt } from '@/data/artwork/albumArt';
 import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
 import { invalidateDecodedArtwork } from '@/lib/artworkCache';
 import { cachedLetterboxCrop, cropTransformStyle, measureLetterboxCrop, type LetterboxCrop } from '@/lib/artworkCrop';
@@ -42,7 +41,6 @@ export function Artwork({ src, displayWidth, aspect = 1, radius, className, eage
   const advance = () => {
     if (url) {
       invalidateDecodedArtwork(url);
-      invalidateAlbumArt(url);
     }
     if (index + 1 < candidates.length) {
       setLoaded(false);

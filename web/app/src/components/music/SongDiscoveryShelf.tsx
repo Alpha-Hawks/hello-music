@@ -27,7 +27,7 @@ function SongCard({
       data-song-card={track.videoId}
       data-playing={isActive || undefined}
     >
-      <div className="group/art relative overflow-hidden rounded-artwork-md transition-transform duration-200 ease-out group-hover/song:-translate-y-0.5">
+      <div className="group/art relative overflow-hidden rounded-artwork-md">
         <Artwork src={track.thumbnail} displayWidth={220} aspect={1} radius="var(--radius-artwork-medium)" />
         {/* Clicking the card plays the individual song immediately */}
         <button
@@ -38,11 +38,13 @@ function SongCard({
         />
         {/* Subtle hover scrim */}
         <div className="pointer-events-none absolute inset-0 z-2 rounded-[inherit] bg-lockup-hover opacity-0 transition-opacity duration-150 ease-in group-hover/art:opacity-100 group-focus-within/art:opacity-100" />
-        {/* Small glass play indicator: subtly visible at all times, illuminates on hover/active */}
+        {/* Apple Liquid Glass play button: hidden at rest, revealed on hover/focus or while active */}
         <button
           type="button"
-          className={`absolute bottom-2.5 left-2.5 z-3 grid size-[32px] place-items-center rounded-full text-white shadow-[0_4px_14px_rgb(0_0_0/0.35)] [backdrop-filter:saturate(180%)_blur(20px)] transition-[background-color,transform,opacity] duration-150 hover:scale-105 hover:bg-key-bg active:scale-95 ${
-            isActive ? 'bg-key-bg opacity-100' : 'bg-[rgb(24_24_28/0.62)] opacity-90 group-hover/art:opacity-100'
+          className={`apple-glass-btn absolute bottom-2 left-2 z-3 grid size-[26px] cursor-pointer place-items-center rounded-full ${
+            isActive
+              ? 'apple-glass-btn--active opacity-100'
+              : 'opacity-0 group-hover/art:opacity-100 group-focus-within/art:opacity-100'
           }`}
           aria-label={`Play ${track.title} now`}
           onClick={(e) => {
@@ -51,12 +53,12 @@ function SongCard({
             onPlay();
           }}
         >
-          <PlayIcon size={15} />
+          <PlayIcon size={18} />
         </button>
-        {/* Three-dot menu retaining all song actions */}
+        {/* Apple Liquid Glass three-dot menu at bottom-right corner */}
         <TrackMenu
           track={track}
-          className="absolute top-2 right-2 z-3 grid size-7 place-items-center rounded-full bg-[rgb(24_24_28/0.58)] text-white opacity-0 transition-opacity duration-150 ease-in [backdrop-filter:saturate(180%)_blur(20px)] group-hover/art:opacity-100 focus-visible:opacity-100 hover:bg-key-bg data-open:opacity-100 max-sm:opacity-90"
+          className="apple-glass-btn absolute right-2 bottom-2 z-3 grid size-[26px] cursor-pointer place-items-center rounded-full opacity-0 group-hover/art:opacity-100 focus-visible:opacity-100 data-open:opacity-100 max-sm:opacity-90"
         />
       </div>
 

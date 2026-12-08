@@ -10,18 +10,47 @@ export type VideoSourceTier =
   | 'official-distributor'
   | 'ytm-counterpart';
 
+export type VideoType =
+  | 'official-music-video'
+  | 'lyric-video'
+  | 'audio-only'
+  | 'visualizer'
+  | 'slideshow'
+  | 'live-performance'
+  | 'cover'
+  | 'remix'
+  | 'fan-made'
+  | 'promo-or-scene'
+  | 'compilation'
+  | 'unknown';
+
+export type VideoVerificationStatus = 'verified' | 'unverified' | 'rejected';
+
 export interface VideoDiscoveryQuery {
   /** Playing track's audio videoId (e.g., YouTube Music ATV id). */
   trackVideoId: string;
   title: string;
   artist: string;
+  composer?: string | null;
   album?: string | null;
   language?: string | null;
   durationSec?: number | null;
   releaseYear?: number | null;
   isrc?: string | null;
+  /** Video IDs already proven to be non-MV (e.g. an embedded lyric video on the audio track). */
+  excludeVideoIds?: readonly string[];
   /** Already-available direct widescreen video on the playing track itself. */
-  directVideo?: { videoId: string; aspect: number; heights: number[] } | null;
+  directVideo?: {
+    videoId: string;
+    aspect: number;
+    heights: number[];
+    title?: string | null;
+    channel?: string | null;
+    channelId?: string | null;
+    description?: string | null;
+    durationSec?: number | null;
+    isLive?: boolean;
+  } | null;
 }
 
 export interface VideoCandidate {
@@ -66,16 +95,44 @@ export interface TrackInspection {
 }
 
 export interface VerifiedMusicVideo {
+  /** Track ID of the playing song this official video is bound to. */
+  trackId?: string;
+  /** ISRC code when available for exact recording identification. */
+  isrc?: string | null;
+  /** Original playing song title. */
+  songTitle?: string;
+  /** Original credited singer(s) / artist(s). */
+  artist?: string;
+  /** Music composer / director when available. */
+  composer?: string | null;
+  /** Movie or album name when available. */
+  album?: string | null;
+  /** Original language of the song when known. */
+  language?: string | null;
   /** The verified playable YouTube videoId for the exact official music video. */
   videoId: string;
-  /** Canonical YouTube watch URL. */
+  /** Canonical YouTube watch URL (source reference). */
   url: string;
+  sourceReference?: string;
   title: string;
   channel: string;
   channelId?: string | null;
+  channelUrl?: string | null;
+  /** Whether the uploader channel passed official production house / label / artist verification. */
+  channelVerified?: boolean;
+  /** The exact YouTube search query that discovered this verified official video. */
+  searchQuery?: string | null;
+  videoType?: 'official-music-video';
+  verificationStatus?: VideoVerificationStatus;
   source: VideoSourceTier;
   confidence: number;
   durationSec: number | null;
+  /**
+   * Verified audio-to-video timeline offset in seconds (videoTime = audioTime + syncOffsetSec).
+   * Only set when explicitly confirmed for this exact track-video mapping (e.g. +3s studio logo intro).
+   * Defaults to 0; never guessed or invented.
+   */
+  syncOffsetSec?: number;
   verifiedAt: number;
 }
 
@@ -86,12 +143,95 @@ export interface VideoDiscoveryProvider {
   inspectVideo?(videoId: string): Promise<VerifiedVideoDetails | null>;
 }
 
-const LEGACY_CACHE_KEYS = ['hellomusic:mv-discovery:v1'];
-const CACHE_KEY = 'hellomusic:mv-discovery:v2';
+const LEGACY_CACHE_KEYS = ['hellomusic:mv-discovery:v1', 'hellomusic:mv-discovery:v2'];
+const CACHE_KEY = 'hellomusic:mv-discovery:v3';
+const SYNC_OFFSET_KEY = 'hellomusic:mv-sync-offsets:v1';
 const CACHE_LIMIT = 400;
 const HIT_TTL_MS = 14 * 24 * 60 * 60_000;
 const MISS_TTL_MS = 12 * 60 * 60_000;
 export const MIN_VERIFICATION_CONFIDENCE = 75;
+
+const syncOffsetMemory = new Map<string, number>();
+
+function syncOffsetPairKey(trackId: string, videoId: string): string {
+  return `${trackId.trim()}::${videoId.trim()}`;
+}
+
+function readVerifiedOffsets(): Record<string, number> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(SYNC_OFFSET_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+function writeVerifiedOffsets(store: Record<string, number>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SYNC_OFFSET_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Returns the verified audio-to-video timeline offset (in seconds) for a confirmed
+ * track-video pair, or 0 when no verified offset exists. Never invents offsets.
+ */
+export function getVerifiedSyncOffset(trackId: string | null | undefined, videoId: string | null | undefined): number {
+  if (!trackId?.trim() || !videoId?.trim()) return 0;
+  const key = syncOffsetPairKey(trackId, videoId);
+  const mem = syncOffsetMemory.get(key);
+  if (mem !== undefined) return mem;
+  const stored = readVerifiedOffsets()[key];
+  if (typeof stored === 'number' && Number.isFinite(stored)) {
+    syncOffsetMemory.set(key, stored);
+    return stored;
+  }
+  return 0;
+}
+
+/**
+ * Stores a verified audio-to-video offset (in seconds) for an exact track-video mapping.
+ * Passing 0 removes any stored override.
+ */
+export function setVerifiedSyncOffset(trackId: string, videoId: string, offsetSec: number): void {
+  if (!trackId.trim() || !videoId.trim() || !Number.isFinite(offsetSec)) return;
+  const key = syncOffsetPairKey(trackId, videoId);
+  const store = readVerifiedOffsets();
+  if (Math.abs(offsetSec) < 0.001) {
+    syncOffsetMemory.delete(key);
+    delete store[key];
+  } else {
+    syncOffsetMemory.set(key, offsetSec);
+    store[key] = offsetSec;
+  }
+  writeVerifiedOffsets(store);
+}
+
+/** Clears all stored verified track-video sync offsets (used in tests). */
+export function clearVerifiedSyncOffsets(): void {
+  syncOffsetMemory.clear();
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(SYNC_OFFSET_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function withVerifiedSyncOffset(trackId: string, video: VerifiedMusicVideo | null): VerifiedMusicVideo | null {
+  if (!video) return null;
+  const stored = getVerifiedSyncOffset(trackId, video.videoId);
+  if (stored !== 0) return { ...video, syncOffsetSec: stored };
+  return video.syncOffsetSec !== undefined ? video : { ...video, syncOffsetSec: 0 };
+}
 
 /**
  * Authorized official music labels across Telugu, Hindi, Tamil, Malayalam, Kannada,
@@ -289,6 +429,12 @@ const PRODUCTION_HOUSES = [
  * Authorized official music distributors & global rights-holder networks.
  */
 const OFFICIAL_DISTRIBUTORS = [
+  'volga music box',
+  'volga video',
+  'volga music',
+  'sri balaji video',
+  'shalimar telugu',
+  'idream media',
   'believe music',
   'onerpm',
   'the orchard',
@@ -344,8 +490,15 @@ const UNOFFICIAL_CHANNEL_PATTERNS = [
 const ALWAYS_REJECT_TITLE_PATTERNS = [
   /\blyric(?:s|al)?\b/i,
   /\bwith\s+lyrics\b/i,
+  /\bfan\s+lyrics?\b/i,
+  /\bsing[\s-]?along\b/i,
   /\bkaraoke\b/i,
   /\binstrumental\b/i,
+  /\bvisuali[sz]er\b/i,
+  /\bmotion\s+poster\b/i,
+  /\bslideshow\b/i,
+  /\b(?:photo|picture|image|still)\s+video\b/i,
+  /\bstatic\s+image\b/i,
   /\bcover\b/i,
   /\breact(?:ion|s)?\b/i,
   /\bmashup\b/i,
@@ -381,7 +534,9 @@ const ALWAYS_REJECT_TITLE_PATTERNS = [
   /\b(?:movie|fight|comedy|emotional|climax|mass|action)\s*scene\b/i,
   /\bfull\s*movie\b/i,
   /\bofficial\s*audio\b/i,
-  /\baudio\s*(?:only|song|jukebox|launch|release|track)\b/i,
+  /\bfull\s*audio\b/i,
+  /\baudio\s*(?:only|song|jukebox|launch|release|track|version|video)\b/i,
+  /(?:[([|/-]\s*audio\b|\baudio\s*[)\]])/i,
   /\bjukebox\b/i,
   /\bfull\s*(?:album|songs)\b/i,
   /\ball\s+songs\b/i,
@@ -409,10 +564,29 @@ const ALWAYS_REJECT_TITLE_PATTERNS = [
 const CONDITIONAL_EDITION_PATTERNS: { pattern: RegExp; allowedIfQueryMatches: RegExp }[] = [
   { pattern: /\bremix\b/i, allowedIfQueryMatches: /\bremix\b/i },
   {
-    pattern: /\blive\b|\bconcert\b|\bstage\s*performance\b|\btour\s*video\b|\bmtv\s*unplugged\b/i,
+    pattern:
+      /\blive\b|\bconcert\b|\bstage\s*performance\b|\btour\s*video\b|\bmtv\s*unplugged\b|\blive\s+session\b|\bstudio\s+session\b|\bperformance\s+video\b/i,
     allowedIfQueryMatches: /\blive\b|\bconcert\b|\bunplugged\b/i,
   },
   { pattern: /\bunplugged\b|\bacoustic\b/i, allowedIfQueryMatches: /\bunplugged\b|\bacoustic\b/i },
+];
+
+const DESCRIPTION_LYRIC_PATTERNS = [
+  /\bofficial\s+lyric(?:al)?\s+video\b/i,
+  /\blyric(?:al)?\s+video\b/i,
+  /\bfull\s+song\s+with\s+lyrics\b/i,
+];
+
+const DESCRIPTION_AUDIO_ONLY_PATTERNS = [
+  /auto-generated by youtube/i,
+  /\bofficial\s+audio\b/i,
+  /\bfull\s+audio\s+song\b/i,
+  /\baudio\s+only\b/i,
+];
+
+const DESCRIPTION_VISUALIZER_PATTERNS = [
+  /\bofficial\s+visuali[sz]er\b/i,
+  /\baudio\s+visuali[sz]er\b/i,
 ];
 
 const OFFICIAL_VIDEO_SIGNALS = [
@@ -623,6 +797,123 @@ function hasDisqualifyingTitleTag(candidateTitle: string, queryTitle: string): b
 }
 
 /**
+ * Explicit video-type classifier that separates true original official music videos
+ * from lyric videos, audio-only uploads, visualizers, slideshows, live performances,
+ * covers, remixes, fan edits, promos/scenes, and compilations.
+ */
+export function classifyVideoType(
+  candidate: Pick<VideoCandidate, 'title' | 'channel' | 'description' | 'isLive' | 'isWidescreen'>,
+  queryTitle = '',
+): VideoType {
+  const title = candidate.title ?? '';
+  const channel = candidate.channel ?? '';
+  const descHead = (candidate.description ?? '').slice(0, 260);
+  const titleClaimsOfficialMv = OFFICIAL_VIDEO_SIGNALS.some((rx) => rx.test(title));
+
+  // 1. Lyric / lyrical / karaoke videos (never an acceptable substitute for official MV)
+  if (
+    (/\blyric(?:s|al)?\b|\bwith\s+lyrics\b|\bfan\s+lyrics?\b|\bkaraoke\b|\bsing[\s-]?along\b/i.test(title) &&
+      !/\blyric(?:s|al)?\b|\bkaraoke\b/i.test(queryTitle)) ||
+    /\blyric(?:s|al)?\b|\bkaraoke\b/i.test(channel) ||
+    (!titleClaimsOfficialMv && DESCRIPTION_LYRIC_PATTERNS.some((rx) => rx.test(descHead)))
+  ) {
+    return 'lyric-video';
+  }
+
+  // 2. Audio-only / Topic / auto-generated static art tracks / full audio uploads
+  if (
+    / - topic$/i.test(channel.trim()) ||
+    /\bprovided\s+to\s+youtube\s+by\b|\bauto-generated\s+by\s+youtube\b/i.test(descHead) ||
+    /\bofficial\s*audio\b|\bfull\s*audio\b|\bfull\s*song\s*audio\b|\baudio\s*(?:only|song|track|version|video)\b|(?:[([|/-]\s*audio\b|\baudio\s*[)\]])|\binstrumental\b/i.test(
+      title,
+    ) ||
+    (!titleClaimsOfficialMv && DESCRIPTION_AUDIO_ONLY_PATTERNS.some((rx) => rx.test(descHead)))
+  ) {
+    return 'audio-only';
+  }
+
+  // 3. Visualizers, motion posters, static album artwork & black-screen uploads
+  if (
+    /\bvisuali[sz]er\b|\bmotion\s+poster\b|\bstatic\s+(?:image|artwork|cover)\b|\bblack\s+screen\b|\balbum\s+art(?:work)?\b|\bcover\s+art\b/i.test(
+      title,
+    ) ||
+    (!titleClaimsOfficialMv && DESCRIPTION_VISUALIZER_PATTERNS.some((rx) => rx.test(descHead)))
+  ) {
+    return 'visualizer';
+  }
+
+  // 4. Slideshows / static photo / single-image videos
+  if (
+    /\bslideshow\b|\bsingle[\s-]image\b|\b(?:photo|picture|image|still)\s+video\b/i.test(title) ||
+    candidate.isWidescreen === false
+  ) {
+    return 'slideshow';
+  }
+
+  // 5. Covers, parodies, tributes (checked before live/acoustic so "Acoustic Cover" classifies as cover)
+  if (
+    /\bcover\b|\bpiano\s*(?:version|cover)\b|\bguitar\s*(?:version|cover)\b|\bdance\s*(?:cover|choreography|performance|practice)\b|\bparody\b|\bspoof\b|\btribute\b/i.test(
+      title,
+    ) ||
+    /\bcovers?\b|\bparody\b|\btribute\b/i.test(channel)
+  ) {
+    return 'cover';
+  }
+
+  // 6. Live performances / concerts / acoustic sessions
+  if (
+    candidate.isLive === true ||
+    (/\blive\b|\bconcert\b|\bstage\s*performance\b|\btour\s*video\b|\bmtv\s*unplugged\b|\blive\s+session\b|\bstudio\s+session\b|\bunplugged\b|\bacoustic\b/i.test(
+      title,
+    ) &&
+      !/\blive\b|\bconcert\b|\bunplugged\b|\bacoustic\b/i.test(queryTitle))
+  ) {
+    return 'live-performance';
+  }
+
+  // 7. Remixes / slowed / reverb / lo-fi / mashups
+  if (
+    (/\bremix\b/i.test(title) && !/\bremix\b/i.test(queryTitle)) ||
+    /\blo[\s-]?fi\b|\bslowed\b|\breverb\b|\b[38]d\s*audio\b|\bnightcore\b|\bsped\s*up\b|\bspeed\s*up\b|\bbass\s*boosted\b|\bdj\s*mix\b|\bmashup\b/i.test(
+      title,
+    ) ||
+    /\bremix(?:es)?\b|\blo[\s-]?fi\b|\bslowed\b|\breverb\b|\bmashup\b|\bdj\s*mix\b/i.test(channel)
+  ) {
+    return 'remix';
+  }
+
+  // 8. Fan-made / fan edits / reactions / status / shorts (only inspect non-empty channel so pre-inspection snippets can be enriched)
+  if (
+    /\bfan[\s-]?(?:made|edit|video|cut|trailer)\b|\bvideo\s+edit\b|\bamv\b|\breact(?:ion|s)?\b|\bwhatsapp\b|\bstatus\b|\b#?shorts\b|\breels?\b/i.test(
+      title,
+    ) ||
+    (channel.trim().length > 0 && isUnofficialChannel(channel))
+  ) {
+    return 'fan-made';
+  }
+
+  // 9. Compilations / jukeboxes / full albums
+  if (/\bjukebox\b|\bfull\s*(?:album|songs)\b|\ball\s+songs\b|\bnon[\s-]?stop\b|\bcompilation\b|\bbest\s+of\b|\btop\s+\d+\b|\bmedley\b|\b1\s*hour\b/i.test(title)) {
+    return 'compilation';
+  }
+
+  // 10. Promos, teasers, trailers, movie scenes, BTS
+  if (
+    /\btrailer\b|\bteaser\b|\bglimpse\b|\bsneak\s*peek\b|\bpromo\b|\bmaking\s+of\b|\bsong\s+making\b|\bbehind\s+the\s+scenes\b|\bbts\b|\binterview\b|\b(?:movie|fight|comedy|emotional|climax|mass|action)\s*scene\b|\bfull\s*movie\b|\bbgm\b|\bringtone\b/i.test(
+      title,
+    )
+  ) {
+    return 'promo-or-scene';
+  }
+
+  if (hasDisqualifyingTitleTag(title, queryTitle)) {
+    return 'unknown';
+  }
+
+  return 'official-music-video';
+}
+
+/**
  * Checks whether a single-word song title (e.g. "Hello", "Fire", "Fear") appears cleanly as
  * a track title rather than buried inside an unrelated sentence or another song's name.
  */
@@ -689,6 +980,7 @@ export function scoreVideoCandidate(
   query: VideoDiscoveryQuery,
 ): { score: number; tier: VideoSourceTier } | null {
   if (!candidate.videoId || !candidate.title.trim()) return null;
+  if (query.excludeVideoIds?.includes(candidate.videoId)) return null;
 
   // 1. Availability, live, widescreen, Topic & auto-generated audio hard gates
   if (candidate.playable === false) return null;
@@ -698,7 +990,9 @@ export function scoreVideoCandidate(
   if (candidate.musicVideoType && candidate.musicVideoType !== 'MUSIC_VIDEO_TYPE_OMV') return null;
   if (candidate.description && /auto-generated by youtube/i.test(candidate.description)) return null;
 
-  // 2. Reject unofficial/fan/lyrics/cover/remix/live/promo/scene/jukebox titles and unofficial channels
+  // 2. Explicit video-type classification: reject lyric videos, audio-only, visualizers,
+  //    slideshows, live performances, covers, remixes, fan edits, promos, scenes, and compilations.
+  if (classifyVideoType(candidate, query.title) !== 'official-music-video') return null;
   if (hasDisqualifyingTitleTag(candidate.title, query.title)) return null;
   if (candidate.channel.trim() && isUnofficialChannel(candidate.channel)) return null;
 
@@ -756,8 +1050,9 @@ export function scoreVideoCandidate(
     return null;
   }
 
-  // 7. Artist & Movie/Album identity verification (checks title, channel, and verified description)
+  // 7. Artist, Composer & Movie/Album identity verification (checks title, channel, and verified description)
   const wantedArtists = splitArtists(query.artist).filter((a) => a.length >= 2);
+  const wantedComposers = query.composer ? splitArtists(query.composer).filter((c) => c.length >= 2) : [];
   const candTitleChannelNorm = normalizeForMatch(`${candidate.title} ${candidate.channel}`);
   const candFullNorm = candidate.description
     ? normalizeForMatch(`${candidate.title} ${candidate.channel} ${candidate.description.slice(0, 1200)}`)
@@ -766,6 +1061,10 @@ export function scoreVideoCandidate(
   const artistInHeader = wantedArtists.some((a) => containsWholePhrase(candTitleChannelNorm, a));
   const artistInDescription = !artistInHeader && wantedArtists.some((a) => containsWholePhrase(candFullNorm, a));
   const artistMatched = artistInHeader || artistInDescription;
+
+  const composerInHeader = wantedComposers.some((c) => containsWholePhrase(candTitleChannelNorm, c));
+  const composerInDescription = !composerInHeader && wantedComposers.some((c) => containsWholePhrase(candFullNorm, c));
+  const composerMatched = composerInHeader || composerInDescription;
 
   const cleanAlbum = query.album ? normalizeForMatch(cleanMetadataText(query.album)) : '';
   const rawAlbumPrimary = query.album ? cleanMetadataText(query.album).split(/\s*(?::|–|—|\s-\s)\s*/)[0] ?? '' : '';
@@ -782,13 +1081,13 @@ export function scoreVideoCandidate(
       (albumPrimaryDistinct && containsWholePhrase(candFullNorm, albumPrimary)));
   const albumMatched = albumInHeader || albumInDescription;
 
-  // NEVER match on title alone! Must corroborate artist or distinct movie/album.
-  if (!artistMatched && !albumMatched) {
+  // NEVER match on title alone! Must corroborate singer, composer, or distinct movie/album.
+  if (!artistMatched && !composerMatched && !albumMatched) {
     return null;
   }
 
   // 8. Official channel / rights-holder authenticity gate (HARD REQUIREMENT!)
-  const channelClass = classifyChannel(candidate.channel, query.artist);
+  const channelClass = classifyChannel(candidate.channel, [query.artist, query.composer].filter(Boolean).join(', '));
   if (channelClass.wrongArtistChannel) {
     return null;
   }
@@ -815,9 +1114,11 @@ export function scoreVideoCandidate(
   // Title fidelity
   score += exactPhrase ? 30 : Math.round(tokenCoverage * 24);
 
-  // Artist & movie/album fidelity
+  // Artist, composer & movie/album fidelity
   if (artistInHeader) score += 20;
   else if (artistInDescription) score += 14;
+  if (composerInHeader) score += 10;
+  else if (composerInDescription) score += 6;
   if (albumInHeader) score += 18;
   else if (albumInDescription) score += 12;
 
@@ -849,10 +1150,63 @@ export function scoreVideoCandidate(
   return { score, tier };
 }
 
+function buildVerifiedVideoRecord(
+  candidate: VideoCandidate,
+  query: VideoDiscoveryQuery,
+  score: number,
+  tier: VideoSourceTier,
+  searchQuery?: string | null,
+): VerifiedMusicVideo {
+  const url = `https://www.youtube.com/watch?v=${candidate.videoId}`;
+  return {
+    trackId: query.trackVideoId,
+    isrc: query.isrc ?? null,
+    songTitle: query.title,
+    artist: query.artist,
+    composer: query.composer ?? null,
+    album: query.album ?? null,
+    language: query.language ?? null,
+    videoId: candidate.videoId,
+    url,
+    sourceReference: url,
+    title: candidate.title,
+    channel: candidate.channel,
+    channelId: candidate.channelId ?? null,
+    channelUrl: candidate.channelId ? `https://www.youtube.com/channel/${candidate.channelId}` : null,
+    channelVerified: true,
+    searchQuery: searchQuery ?? null,
+    videoType: 'official-music-video',
+    verificationStatus: 'verified',
+    source: tier,
+    confidence: Math.min(100, score),
+    durationSec: candidate.durationSec,
+    verifiedAt: Date.now(),
+  };
+}
+
+/**
+ * Examines YouTube search results in their original relevance order and selects the FIRST
+ * candidate that passes all official full music video verification gates (exact title,
+ * movie/album, singer/artist, official channel/label, duration, and zero lyric/audio/cover/remix).
+ */
+export function selectFirstVerifiedVideoCandidate(
+  candidates: readonly VideoCandidate[],
+  query: VideoDiscoveryQuery,
+  searchQuery?: string | null,
+): VerifiedMusicVideo | null {
+  for (const candidate of candidates) {
+    const evaluated = scoreVideoCandidate(candidate, query);
+    if (!evaluated) continue;
+    return buildVerifiedVideoRecord(candidate, query, evaluated.score, evaluated.tier, searchQuery);
+  }
+  return null;
+}
+
 /** Picks the highest-confidence verified original official music video from candidate results, or null. */
 export function selectBestVideoCandidate(
   candidates: readonly VideoCandidate[],
   query: VideoDiscoveryQuery,
+  searchQuery?: string | null,
 ): VerifiedMusicVideo | null {
   let best: { candidate: VideoCandidate; score: number; tier: VideoSourceTier } | null = null;
 
@@ -865,26 +1219,85 @@ export function selectBestVideoCandidate(
   }
 
   if (!best) return null;
+  return buildVerifiedVideoRecord(best.candidate, query, best.score, best.tier, searchQuery);
+}
+
+/**
+ * Strictly verifies whether an already-embedded widescreen stream on the playing track
+ * is a genuine original official music video (and NOT a lyric video, visualizer, audio-only,
+ * live performance, cover, or fan upload).
+ *
+ * Returns null if the embedded video fails classification or official verification, signaling
+ * the caller to run full official MV discovery instead.
+ */
+export function verifyEmbeddedMusicVideo(
+  embedded: NonNullable<VideoDiscoveryQuery['directVideo']>,
+  query: VideoDiscoveryQuery,
+): VerifiedMusicVideo | null {
+  if (!embedded.videoId || embedded.aspect < 1.2) return null;
+
+  // If the caller supplied actual YouTube metadata for the embedded stream, strictly verify it.
+  if (embedded.title || embedded.channel || embedded.description) {
+    const candidate: VideoCandidate = {
+      videoId: embedded.videoId,
+      title: embedded.title?.trim() || query.title,
+      channel: embedded.channel?.trim() || '',
+      channelId: embedded.channelId ?? null,
+      description: embedded.description ?? null,
+      durationSec: embedded.durationSec ?? query.durationSec ?? null,
+      isLive: embedded.isLive ?? false,
+      playable: true,
+      isWidescreen: embedded.aspect >= 1.2,
+    };
+    if (classifyVideoType(candidate, query.title) !== 'official-music-video') {
+      return null;
+    }
+    // If channel is known, require it to pass full official verification.
+    if (candidate.channel) {
+      const verified = selectBestVideoCandidate([candidate], {
+        ...query,
+        excludeVideoIds: undefined,
+      });
+      if (!verified) return null;
+      return {
+        ...verified,
+        source: 'embedded',
+      };
+    }
+  }
+
+  const url = `https://www.youtube.com/watch?v=${embedded.videoId}`;
   return {
-    videoId: best.candidate.videoId,
-    url: `https://www.youtube.com/watch?v=${best.candidate.videoId}`,
-    title: best.candidate.title,
-    channel: best.candidate.channel,
-    channelId: best.candidate.channelId ?? null,
-    source: best.tier,
-    confidence: Math.min(100, best.score),
-    durationSec: best.candidate.durationSec,
+    trackId: query.trackVideoId,
+    isrc: query.isrc ?? null,
+    songTitle: query.title,
+    artist: query.artist,
+    composer: query.composer ?? null,
+    album: query.album ?? null,
+    language: query.language ?? null,
+    videoId: embedded.videoId,
+    url,
+    sourceReference: url,
+    title: embedded.title?.trim() || query.title,
+    channel: embedded.channel?.trim() || query.artist,
+    channelId: embedded.channelId ?? null,
+    videoType: 'official-music-video',
+    verificationStatus: 'verified',
+    source: 'embedded',
+    confidence: 100,
+    durationSec: embedded.durationSec ?? query.durationSec ?? null,
     verifiedAt: Date.now(),
   };
 }
 
 /**
- * Builds targeted official music video search queries using exact song title, artist,
- * movie/album name, original language, release year, and ISRC.
+ * Builds prioritized YouTube music video search queries starting with `[Song Name] Video Song`,
+ * then refining with movie/album, singer/artist, original language, composer, and ISRC when needed.
  */
 export function buildVideoSearchQueries(query: VideoDiscoveryQuery): string[] {
   const title = cleanMetadataText(query.title);
   const primaryArtist = query.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() ?? '';
+  const primaryComposer = query.composer?.split(/,|&/)[0]?.trim() ?? '';
   const cleanedAlbum = query.album ? cleanMetadataText(query.album) : '';
   const primaryAlbum = cleanedAlbum.split(/\s*(?::|–|—|\s-\s)\s*/)[0]?.trim() || cleanedAlbum;
   const album =
@@ -900,11 +1313,70 @@ export function buildVideoSearchQueries(query: VideoDiscoveryQuery): string[] {
     if (cleaned && !queries.includes(cleaned)) queries.push(cleaned);
   };
 
+  // Primary standard YouTube query: `[Song Name] Video Song`
+  if (title) {
+    pushUnique(`${title} Video Song`);
+  }
+  // Refined queries with movie/album, singer, language, and year to disambiguate common titles
+  pushUnique([title, album || primaryComposer || primaryArtist, lang, 'Video Song'].filter(Boolean).join(' '));
+  pushUnique([title, primaryArtist, album, lang, year, 'official music video'].filter(Boolean).join(' '));
   if (query.isrc?.trim()) {
     pushUnique(`${query.isrc.trim()} official music video`);
   }
-  pushUnique([title, primaryArtist, album, lang, year, 'official music video'].filter(Boolean).join(' '));
-  pushUnique([title, album || primaryArtist, lang, 'official video song'].filter(Boolean).join(' '));
+  if (primaryComposer && normalizeForMatch(primaryComposer) !== normalizeForMatch(primaryArtist)) {
+    pushUnique([title, primaryComposer, album, lang, 'official video'].filter(Boolean).join(' '));
+  }
+  return queries;
+}
+
+/**
+ * Language-aware candidate official labels & authorized distributor channels for sequential
+ * fallback discovery when the primary `[Song Name] Video Song` search only returns lyric,
+ * static-artwork, or audio-only uploads from the first label channel.
+ */
+const LANGUAGE_FALLBACK_CHANNELS: Record<string, readonly string[]> = {
+  telugu: ['Aditya Music', 'Volga Music Box', 'Lahari Music', 'T-Series Telugu', 'Sony Music South'],
+  hindi: ['T-Series', 'Sony Music India', 'Zee Music Company', 'YRF', 'Tips Official'],
+  tamil: ['Sony Music South', 'Think Music India', 'Sun TV', 'T-Series Tamil', 'Saregama Tamil'],
+  malayalam: ['Muzik247', 'Manorama Music', 'Satyam Videos', 'Saregama Malayalam'],
+  kannada: ['Anand Audio', 'Lahari Music', 'MRT Music', 'PRK Audio'],
+  punjabi: ['Speed Records', 'White Hill Music', 'T-Series Apna Punjab', 'Desi Melodies'],
+  bengali: ['SVF Music', 'Zee Music Bangla', 'Saregama Bengali'],
+  marathi: ['Everest Marathi', 'Zee Music Marathi', 'Video Palace'],
+};
+
+/**
+ * Builds sequential multi-channel fallback queries ONLY used when primary queries do not yield
+ * a verified full moving-visual music video (e.g. Aditya Music uploaded lyrics -> search Volga Music Box).
+ */
+export function buildFallbackChannelQueries(query: VideoDiscoveryQuery): string[] {
+  const title = cleanMetadataText(query.title);
+  if (!title) return [];
+  const cleanedAlbum = query.album ? cleanMetadataText(query.album) : '';
+  const primaryAlbum = cleanedAlbum.split(/\s*(?::|–|—|\s-\s)\s*/)[0]?.trim() || cleanedAlbum;
+  const album =
+    primaryAlbum && normalizeForMatch(primaryAlbum) !== normalizeForMatch(title)
+      ? primaryAlbum
+      : '';
+  const langKey = (query.language ?? '').trim().toLowerCase();
+  const channels = LANGUAGE_FALLBACK_CHANNELS[langKey] ?? [
+    'Aditya Music',
+    'Volga Music Box',
+    'T-Series',
+    'Sony Music',
+    'Zee Music Company',
+  ];
+
+  const queries: string[] = [];
+  const pushUnique = (q: string) => {
+    const cleaned = q.replace(/\s+/g, ' ').trim();
+    if (cleaned && !queries.includes(cleaned)) queries.push(cleaned);
+  };
+
+  pushUnique([title, album, 'Full Video Song'].filter(Boolean).join(' '));
+  for (const channel of channels) {
+    pushUnique([title, album, 'Video Song', channel].filter(Boolean).join(' '));
+  }
   return queries;
 }
 
@@ -1029,28 +1501,71 @@ const defaultProvider: VideoDiscoveryProvider = {
   },
 
   async searchVideos(searchQuery: string): Promise<VideoCandidate[]> {
-    const yt = await getMusicClient();
-    const result = await yt.music.search(searchQuery, { type: 'video' });
-    const shelf = result.videos ?? result.contents?.find((c) => c.type === 'MusicShelf');
-    const items = ((shelf as { contents?: readonly unknown[] } | undefined)?.contents ?? []) as Raw[];
-
     const candidates: VideoCandidate[] = [];
-    for (const item of items) {
-      const id = typeof item.id === 'string' ? item.id : null;
-      const title = textOf(item.title);
-      if (!id || !title) continue;
+    const seen = new Set<string>();
 
-      const channel = extractSearchChannel(item);
-      const durObj = item.duration as { seconds?: number; text?: string } | undefined;
-      const durationSec = durObj?.seconds ?? parseDurationText(durObj?.text);
+    const pushCandidate = (c: VideoCandidate) => {
+      if (!c.videoId || !c.title || seen.has(c.videoId)) return;
+      seen.add(c.videoId);
+      candidates.push(c);
+    };
 
-      candidates.push({
-        videoId: id,
-        title,
-        channel,
-        durationSec,
-      });
+    // 1. Search YouTube Music videos
+    try {
+      const yt = await getMusicClient();
+      const result = await yt.music.search(searchQuery, { type: 'video' });
+      const shelf = result.videos ?? result.contents?.find((c) => c.type === 'MusicShelf');
+      const items = ((shelf as { contents?: readonly unknown[] } | undefined)?.contents ?? []) as Raw[];
+
+      for (const item of items) {
+        const id = typeof item.id === 'string' ? item.id : null;
+        const title = textOf(item.title);
+        if (!id || !title) continue;
+
+        const channel = extractSearchChannel(item);
+        const durObj = item.duration as { seconds?: number; text?: string } | undefined;
+        const durationSec = durObj?.seconds ?? parseDurationText(durObj?.text);
+
+        pushCandidate({
+          videoId: id,
+          title,
+          channel,
+          durationSec,
+        });
+      }
+    } catch {
+      // Continue to standard YouTube search
     }
+
+    // 2. Also search main YouTube videos so official movie production house & label uploads
+    //    omitted or ranked below lyric videos on YTM are reliably discovered.
+    try {
+      const ytMain = await getInnertube();
+      const mainResult = await ytMain.search(searchQuery, { type: 'video' });
+      const mainVideos = ((mainResult as unknown as { videos?: readonly Raw[]; results?: readonly Raw[] }).videos ??
+        (mainResult as unknown as { results?: readonly Raw[] }).results ??
+        []) as Raw[];
+
+      for (const item of mainVideos.slice(0, 12)) {
+        const id = typeof item.id === 'string' ? item.id : typeof item.video_id === 'string' ? item.video_id : null;
+        const title = textOf(item.title);
+        if (!id || !title) continue;
+
+        const channel = extractSearchChannel(item);
+        const durObj = item.duration as { seconds?: number; text?: string } | undefined;
+        const durationSec = durObj?.seconds ?? parseDurationText(durObj?.text);
+
+        pushCandidate({
+          videoId: id,
+          title,
+          channel,
+          durationSec,
+        });
+      }
+    } catch {
+      // Non-fatal if main YouTube search fails when YTM already returned candidates
+    }
+
     return candidates;
   },
 
@@ -1163,6 +1678,8 @@ export function discoveryCacheKey(
  */
 function passesPreInspectionFilter(candidate: VideoCandidate, query: VideoDiscoveryQuery): boolean {
   if (!candidate.videoId || !candidate.title.trim()) return false;
+  if (query.excludeVideoIds?.includes(candidate.videoId)) return false;
+  if (classifyVideoType(candidate, query.title) !== 'official-music-video') return false;
   if (hasDisqualifyingTitleTag(candidate.title, query.title)) return false;
   if (candidate.channel.trim() && isUnofficialChannel(candidate.channel)) return false;
 
@@ -1302,6 +1819,28 @@ export class MusicVideoDiscoveryService {
     this.writeStore(store);
   }
 
+  /** Looks up a verified official music video in the local database by Track ID or ISRC. */
+  getVerifiedRecord(trackVideoId: string, isrc?: string | null): VerifiedMusicVideo | null {
+    const normIsrc = isrc?.trim().toUpperCase() || null;
+    const now = Date.now();
+    const check = (entry: CachedDiscoveryEntry): VerifiedMusicVideo | null => {
+      if (!entry.video || now - entry.at > HIT_TTL_MS) return null;
+      if (entry.trackVideoId === trackVideoId || entry.video.trackId === trackVideoId) return entry.video;
+      if (normIsrc && entry.video.isrc?.trim().toUpperCase() === normIsrc) return entry.video;
+      return null;
+    };
+    for (const entry of this.memory.values()) {
+      const hit = check(entry);
+      if (hit) return hit;
+    }
+    const store = this.readStore();
+    for (const entry of Object.values(store)) {
+      const hit = check(entry);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   /** Invalidates any cached reference for a specific playing track (used for manual Retry discovery). */
   invalidateTrack(trackVideoId: string): void {
     for (const [k, entry] of this.memory.entries()) {
@@ -1358,40 +1897,41 @@ export class MusicVideoDiscoveryService {
     query: VideoDiscoveryQuery,
     options: { forceRefresh?: boolean } = {},
   ): Promise<VerifiedMusicVideo | null> {
+    let effectiveQuery = query;
     if (query.directVideo?.videoId) {
-      return {
-        videoId: query.directVideo.videoId,
-        url: `https://www.youtube.com/watch?v=${query.directVideo.videoId}`,
-        title: query.title,
-        channel: query.artist,
-        source: 'embedded',
-        confidence: 100,
-        durationSec: query.durationSec ?? null,
-        verifiedAt: Date.now(),
+      const verifiedDirect = verifyEmbeddedMusicVideo(query.directVideo, query);
+      if (verifiedDirect) return withVerifiedSyncOffset(query.trackVideoId, verifiedDirect);
+      // Embedded video failed official MV verification (e.g. it was a lyric video or visualizer):
+      // exclude it and fall through to discover the genuine official music video.
+      effectiveQuery = {
+        ...query,
+        directVideo: null,
+        excludeVideoIds: [...(query.excludeVideoIds ?? []), query.directVideo.videoId],
       };
     }
 
-    if (!query.trackVideoId.trim() || !query.title.trim()) return null;
+    if (!effectiveQuery.trackVideoId.trim() || !effectiveQuery.title.trim()) return null;
 
     if (options.forceRefresh) {
-      this.invalidateTrack(query.trackVideoId);
+      this.invalidateTrack(effectiveQuery.trackVideoId);
     }
 
-    const key = discoveryCacheKey(query);
+    const key = discoveryCacheKey(effectiveQuery);
     if (!options.forceRefresh) {
       const cached = this.getCached(key);
-      if (cached) return cached.video;
+      if (cached) return withVerifiedSyncOffset(effectiveQuery.trackVideoId, cached.video);
     }
 
     const existing = this.inflight.get(key);
     if (existing) return existing;
 
-    const work = this.runDiscovery(query)
+    const work = this.runDiscovery(effectiveQuery)
       .then(({ result, transientFailure }) => {
-        if (!transientFailure || result !== null) {
-          this.setCached(key, query.trackVideoId, result);
+        const enriched = withVerifiedSyncOffset(effectiveQuery.trackVideoId, result);
+        if (!transientFailure || enriched !== null) {
+          this.setCached(key, effectiveQuery.trackVideoId, enriched);
         }
-        return result;
+        return enriched;
       })
       .finally(() => {
         this.inflight.delete(key);
@@ -1451,39 +1991,48 @@ export class MusicVideoDiscoveryService {
       if (verified) return { result: verified, transientFailure: false };
     }
 
-    // Step 2: Run targeted official music-video queries (never broad loose title-only searches)
-    const searchQueries = buildVideoSearchQueries(query);
-    const collected: VideoCandidate[] = [];
+    // Step 2: Sequential multi-channel discovery:
+    //   Stage A: Primary `[Song Name] Video Song` + movie/artist/language refinements.
+    //   Stage B: Authorized multi-channel fallback (e.g. Aditya Music -> Volga Music Box -> other rights holders)
+    //            ONLY when Stage A rejects invalid lyric/static-artwork/audio-only uploads.
+    const primaryQueries = buildVideoSearchQueries(query);
+    const fallbackQueries = buildFallbackChannelQueries(query).filter((q) => !primaryQueries.includes(q));
+    const allQueries = [...primaryQueries, ...fallbackQueries];
     const seenIds = new Set<string>();
 
-    for (const q of searchQueries) {
+    for (const q of allQueries) {
+      let hits: VideoCandidate[];
       try {
-        const hits = await this.provider.searchVideos(q);
-        for (const h of hits) {
-          if (!h.videoId || seenIds.has(h.videoId)) continue;
-          seenIds.add(h.videoId);
-          if (passesPreInspectionFilter(h, query)) {
-            collected.push(h);
-          }
-        }
-        if (collected.length >= 6) break;
+        hits = await this.provider.searchVideos(q);
       } catch {
         transientFailure = true;
+        continue;
+      }
+
+      const eligible: VideoCandidate[] = [];
+      for (const h of hits) {
+        if (!h.videoId || seenIds.has(h.videoId)) continue;
+        seenIds.add(h.videoId);
+        if (passesPreInspectionFilter(h, query)) {
+          eligible.push(h);
+        }
+      }
+      if (!eligible.length) continue;
+
+      // Deeply verify surviving candidates in exact relevance order; never stop at an invalid upload —
+      // continue checking until the FIRST verified official/authorized full moving-visual MV is found.
+      const toVerify = eligible.slice(0, 10);
+      const verifiedCandidates = this.provider.inspectVideo
+        ? await Promise.all(toVerify.map((c) => this.enrichCandidate(c)))
+        : toVerify;
+
+      const firstVerified = selectFirstVerifiedVideoCandidate(verifiedCandidates, query, q);
+      if (firstVerified) {
+        return { result: firstVerified, transientFailure: false };
       }
     }
 
-    if (!collected.length) {
-      return { result: null, transientFailure };
-    }
-
-    // Step 3: Deeply verify top surviving candidates via canonical YouTube metadata (real channel, playability, Shorts/live check)
-    const toVerify = collected.slice(0, 5);
-    const verifiedCandidates = this.provider.inspectVideo
-      ? await Promise.all(toVerify.map((c) => this.enrichCandidate(c)))
-      : toVerify;
-
-    const best = selectBestVideoCandidate(verifiedCandidates, query);
-    return { result: best, transientFailure: best ? false : transientFailure };
+    return { result: null, transientFailure };
   }
 }
 

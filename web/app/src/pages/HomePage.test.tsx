@@ -111,7 +111,7 @@ const searchSongsMock = vi.fn(async (query: string): Promise<Track[]> => {
   if (q.includes('telugu')) return TELUGU_TRACKS;
   if (q.includes('hindi') || q.includes('bollywood')) return HINDI_TRACKS;
   if (q.includes('english')) return ENGLISH_TRACKS;
-  if (q.includes('bengali')) return [];
+  if (q.includes('punjabi')) return [];
   return [makeTrack('glob-1', 'Global Hit Song', 'Global Artist')];
 });
 
@@ -204,16 +204,16 @@ describe('Language-based Song Discovery Home Screen', () => {
       await new Promise((r) => setTimeout(r, 40));
     });
 
-    // 1. Glass language cards are completely removed; minimal language pills + 8 transparent actor cutouts render in the OTT hero
+    // 1. Glass language cards are completely removed; minimal language pills + 7 transparent actor cutouts render in the OTT hero
     expect(container.querySelectorAll('.glass-lang-card').length).toBe(0);
     const langPills = container.querySelectorAll('.ott-lang-pill');
-    expect(langPills.length).toBe(9);
+    expect(langPills.length).toBe(8);
     const heroActors = [...container.querySelectorAll('[data-hero-actor]')];
-    expect(heroActors.length).toBe(8);
+    expect(heroActors.length).toBe(7);
     expect(container.querySelector('[data-hero-actor="malayalam"]')?.getAttribute('data-actor-name')).toBe('Mohanlal');
     for (const actorBtn of heroActors) {
       const img = actorBtn.querySelector('img');
-      expect(img?.getAttribute('src')).toMatch(/^\/actors\/cutouts\/.+\.webp$/);
+      expect(img?.getAttribute('src')).toMatch(/^\/actors\/cutouts\/.+\.(webp|png)$/);
       expect(actorBtn.getAttribute('data-actor-state')).toBe('ensemble');
     }
 
@@ -233,7 +233,7 @@ describe('Language-based Song Discovery Home Screen', () => {
     });
     expect(container.querySelector('[data-language="telugu"]')?.getAttribute('data-active')).toBe('true');
     expect(container.querySelector('[data-hero-actor="telugu"]')?.getAttribute('data-actor-state')).toBe('illuminated');
-    expect(container.querySelectorAll('[data-actor-state="dimmed"]').length).toBe(7);
+    expect(container.querySelectorAll('[data-actor-state="dimmed"]').length).toBe(6);
     expect(container.textContent).toContain('Butta Bomma');
     expect(container.textContent).toContain('Samajavaragamana');
     expect(container.textContent).not.toContain('Blinding Lights');
@@ -286,19 +286,19 @@ describe('Language-based Song Discovery Home Screen', () => {
     expect(miniPlayer.querySelector('.dab-root')).toBeNull();
     expect(container.querySelector('[data-song-section="Recently Played"]')).not.toBeNull();
 
-    // 8. Empty language state when no songs returned (Bengali mocked empty & clear recent)
+    // 8. Empty language state when no songs returned (Punjabi mocked empty & clear recent)
     await act(async () => {
       useRecentTracks.getState().clear();
       useLanguage.setState({ multiSelect: false });
-      (container.querySelector('[data-language="bengali"]') as HTMLButtonElement).click();
+      (container.querySelector('[data-language="punjabi"]') as HTMLButtonElement).click();
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(container.querySelector('[data-empty-language-state]')).not.toBeNull();
-    expect(container.textContent).toContain('No Bengali songs found right now');
+    expect(container.textContent).toContain('No Punjabi songs found right now');
 
-    // 9. All Languages restores mixed discovery and full 8-actor ensemble state
+    // 9. All Languages restores mixed discovery and full 7-actor ensemble state
     await act(async () => {
       (container.querySelector('[data-language="all"]') as HTMLButtonElement).click();
     });
@@ -306,6 +306,6 @@ describe('Language-based Song Discovery Home Screen', () => {
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(container.textContent).toContain('Arz Kiya Hai');
-    expect(container.querySelectorAll('[data-actor-state="ensemble"]').length).toBe(8);
+    expect(container.querySelectorAll('[data-actor-state="ensemble"]').length).toBe(7);
   });
 });

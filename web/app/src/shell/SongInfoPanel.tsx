@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Building2,
   Calendar,
   ChevronDown,
@@ -15,7 +16,6 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Tag,
   Users,
 } from 'lucide-react';
@@ -155,14 +155,14 @@ export function SongInfoPanel() {
             </span>
             {verifiedSourceCount > 0 ? (
               <span
-                className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-2 py-0.5 type-[600_10px/13px] text-emerald-200"
+                className="inline-flex items-center gap-1 type-[600_11px/14px] text-emerald-300"
                 data-verified-badge
               >
-                <ShieldCheck size={11} />
+                <ShieldCheck size={12} />
                 <span>Verified</span>
               </span>
             ) : loading ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/8 px-2 py-0.5 type-[600_10px/13px] text-white/70">
+              <span className="inline-flex items-center type-[600_11px/14px] text-white/55">
                 Verifying…
               </span>
             ) : null}
@@ -237,7 +237,7 @@ export function SongInfoPanel() {
               testId="composers"
             />
             <MetaRow
-              icon={<Sparkles size={14} />}
+              icon={<AudioLines size={14} />}
               label="Music Director"
               value={joinList(metadata?.musicDirectors)}
               accentClass="bg-amber-500/18 text-amber-200 border-amber-400/25"

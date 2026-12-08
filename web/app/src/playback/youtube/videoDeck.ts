@@ -1,22 +1,31 @@
 import shaka from 'shaka-player/dist/shaka-player.compiled';
-import { musicVideoDiscoveryService } from '@/data/video/musicVideoDiscovery';
+import {
+  getVerifiedSyncOffset,
+  musicVideoDiscoveryService,
+  verifyEmbeddedMusicVideo,
+} from '@/data/video/musicVideoDiscovery';
 import {
   getVideoElement,
+  isVideoAudioActive,
   qualityLabel,
+  registerExitVideoHandoff,
   registerVideoRetryHandler,
+  registerVideoSeekHandler,
   resetVideoForTrack,
   setVideoQuality,
   UNAVAILABLE_VIDEO_MESSAGE,
   useVideo,
   type VideoQuality,
 } from '@/state/video';
+import { usePlayer } from '@/state/player';
 import { trackLog } from '../trackLog';
 import type { VideoStream, YouTubeEngine } from './engine';
+import { PlaybackSyncController, type SyncSnapshot } from './playbackSyncController';
 import {
   AdaptiveAbrController,
   canDeviceDecodeSmoothly,
   computeBufferProfile,
-  computeSyncAdjustment,
+  computeTargetVideoTime,
   detectCodecFamily,
   normalizeSourceFps,
   probeDeviceVideoCapabilities,
@@ -34,10 +43,12 @@ export interface FollowTrackMeta {
   videoId: string;
   title: string;
   artist: string;
+  composer?: string | null;
   album?: string | null;
   durationSec?: number | null;
   language?: string | null;
   releaseYear?: number | null;
+  isrc?: string | null;
 }
 
 /**
@@ -52,7 +63,6 @@ export interface FollowTrackMeta {
  * - Continuous internal diagnostics (FPS, dropped frames, buffer health, RTT, drift) guiding ABR.
  */
 
-const SYNC_EVERY_MS = 200;
 const TELEMETRY_EVERY_MS = 1_500;
 const PREBUFFER_TIMEOUT_MS = 3_500;
 
@@ -65,10 +75,7 @@ let loadedStream: VideoStream | null = null;
 let loadedQuality: VideoQuality | null = null;
 let generation = 0;
 let discoveryRun = 0;
-let syncTimer: ReturnType<typeof setInterval> | null = null;
 let telemetryTimer: ReturnType<typeof setInterval> | null = null;
-let listening: HTMLAudioElement | null = null;
-let lastAutoSeekAt = 0;
 let onlineHandler: (() => void) | null = null;
 let videoErrorHandler: (() => void) | null = null;
 
@@ -76,13 +83,75 @@ let capabilities: DeviceVideoCapabilities | null = null;
 let abrController = new AdaptiveAbrController(2160);
 const diagnostics = new VideoDiagnosticsMonitor(2160, true);
 
+const syncController = new PlaybackSyncController({
+  isVideoBuffering: () => Boolean(player?.isBuffering()),
+  onSnapshot: (snap) => {
+    const prev = useVideo.getState();
+    if (
+      prev.syncStatus !== snap.syncStatus ||
+      prev.syncOffsetSec !== snap.syncOffsetSec ||
+      Math.abs(prev.lastDriftMs - snap.driftMs) >= 15
+    ) {
+      useVideo.setState({
+        syncStatus: snap.syncStatus,
+        syncOffsetSec: snap.syncOffsetSec,
+        lastDriftMs: snap.driftMs,
+      });
+    }
+  },
+});
+
+registerVideoSeekHandler(async (seconds) => {
+  if (isVideoAudioActive()) {
+    const video = getVideoElement();
+    const clamped = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.max(0, Math.min(seconds, video.duration))
+      : Math.max(0, seconds);
+    video.currentTime = clamped;
+    return;
+  }
+  await syncController.seekTo(seconds);
+});
+
+registerExitVideoHandoff(() => {
+  const audio = source?.audio;
+  const video = getVideoElement();
+  const state = useVideo.getState();
+  const videoTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  const wasPlaying = !video.paused;
+
+  // Strictly stop & mute video BEFORE resuming separate audio (zero duplicate audio)
+  video.muted = true;
+  if (!video.paused) video.pause();
+
+  if (audio) {
+    const targetAudioSec = Math.max(0, videoTime - (state.syncOffsetSec || 0));
+    const clampedAudio =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.min(targetAudioSec, audio.duration)
+        : targetAudioSec;
+    const { volume, muted } = usePlayer.getState();
+    audio.currentTime = clampedAudio;
+    audio.muted = muted;
+    audio.volume = muted ? 0 : Math.min(1, Math.max(0, volume));
+    if (wasPlaying) {
+      void audio.play().catch(() => {});
+    }
+  }
+});
+
+/** Returns the current single-source-of-truth A/V synchronization snapshot. */
+export function getSyncSnapshot(): SyncSnapshot {
+  return syncController.getSnapshot();
+}
+
 /** Internal playback diagnostics snapshot (not displayed in normal user UI). */
 export function getVideoDiagnostics(): VideoDiagnosticsSnapshot {
   return diagnostics.getSnapshot();
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  Object.assign(window, { __bcVideoDiag: getVideoDiagnostics });
+  Object.assign(window, { __bcVideoDiag: getVideoDiagnostics, __bcSyncSnapshot: getSyncSnapshot });
 }
 
 function variantTier(track: shaka.extern.Track): StandardQualityTier | null {
@@ -147,7 +216,9 @@ async function ensurePlayer(caps: DeviceVideoCapabilities): Promise<shaka.Player
   const buffer = computeBufferProfile(network, null, false);
 
   created.configure({
-    manifest: { disableAudio: true, disableText: true, disableThumbnails: true },
+    // Enable native audio inside the official video's DASH stream so Video Song mode
+    // plays both picture and original audio directly from the official video.
+    manifest: { disableAudio: false, disableText: true, disableThumbnails: true },
     preferredVideoCodecs: shakaCodecOrder(caps.preferredCodecs),
     preferredDecodingAttributes: ['smooth', 'powerEfficient'],
     streaming: {
@@ -299,7 +370,8 @@ function runTelemetryTick() {
   const tracks = shakaPlayer.getVariantTracks();
   const active = tracks.find((t) => t.active) ?? null;
   const currentTier = (active ? variantTier(active) : null) ?? (state.activeHeight as StandardQualityTier | null) ?? 720;
-  const driftMs = (video.currentTime - audio.currentTime) * 1000;
+  // In native single-source Video Song mode, video and audio share the exact same media stream (0ms A/V drift).
+  const driftMs = state.videoOwnsPlayback ? 0 : (video.currentTime - computeTargetVideoTime(audio.currentTime, state.syncOffsetSec, video.duration)) * 1000;
 
   const { windowDroppedRatio, windowFrames, snapshot } = diagnostics.sample({
     sourceFps: active?.frameRate ? normalizeSourceFps(active.frameRate) : null,
@@ -356,6 +428,7 @@ function runBackgroundDiscovery(
   meta: FollowTrackMeta,
   run: number,
   forceRefresh = false,
+  excludeVideoIds?: readonly string[],
 ): void {
   useVideo.setState({
     trackVideoId: meta.videoId,
@@ -384,10 +457,13 @@ function runBackgroundDiscovery(
         trackVideoId: meta.videoId,
         title: meta.title,
         artist: meta.artist,
+        composer: meta.composer ?? null,
         album: meta.album ?? null,
         durationSec: meta.durationSec ?? null,
         language: meta.language ?? null,
         releaseYear: meta.releaseYear ?? null,
+        isrc: meta.isrc ?? null,
+        excludeVideoIds,
       },
       { forceRefresh },
     )
@@ -409,10 +485,12 @@ function runBackgroundDiscovery(
         });
         return;
       }
+      const verifiedOffset = verified.syncOffsetSec ?? getVerifiedSyncOffset(meta.videoId, verified.videoId);
       trackLog.i(
-        `video: verified official MV ${verified.videoId} (${verified.source}, ${verified.confidence}%) via ${verified.channel || 'YouTube'}`,
+        `video: verified official MV ${verified.videoId} (${verified.source}, ${verified.confidence}%) via ${verified.channel || 'YouTube'}${verifiedOffset ? ` [offset ${verifiedOffset > 0 ? '+' : ''}${verifiedOffset}s]` : ''}`,
         meta.videoId,
       );
+      syncController.destroy();
       useVideo.setState({
         trackVideoId: meta.videoId,
         availableVideoId: meta.videoId,
@@ -421,6 +499,7 @@ function runBackgroundDiscovery(
         videoChannel: verified.channel || null,
         discoveryStatus: 'available',
         discovering: false,
+        syncOffsetSec: verifiedOffset,
         // Strictly album-first: only reveals the "Convert to Video" control; never auto-plays video.
         mode: 'artwork',
         error: null,
@@ -455,32 +534,64 @@ registerVideoRetryHandler(() => {
 export function followVideo(engine: YouTubeEngine, audio: HTMLAudioElement, meta?: FollowTrackMeta): void {
   source = { engine, audio };
   activeMeta = meta ?? null;
-  listen(audio);
-  const run = ++discoveryRun;
+  // Ensure no legacy dual-element sync listeners remain attached in Native Video Audio mode.
+  syncController.destroy();
   const available = engine.availableVideo();
+  const run = ++discoveryRun;
   const prev = useVideo.getState();
 
+  let excludedEmbeddedIds: string[] | undefined;
   if (available) {
     const trackId = meta?.videoId ?? available.videoId;
-    const sameTrack = prev.availableVideoId === trackId;
-    useVideo.setState({
-      trackVideoId: trackId,
-      availableVideoId: trackId,
-      mediaVideoId: available.videoId,
-      videoSource: 'embedded',
-      videoChannel: meta?.artist ?? null,
-      discoveryStatus: 'available',
-      discovering: false,
-      aspect: available.aspect,
-      heights: available.heights,
-      maxFps: available.maxFps,
-      mode: sameTrack ? prev.mode : 'artwork',
-      loading: sameTrack ? prev.loading : false,
-      error: null,
-      ...(sameTrack ? {} : { videoId: null, activeHeight: null, activeFps: null }),
-    });
-    void refresh();
-    return;
+    const embeddedVerified = meta
+      ? verifyEmbeddedMusicVideo(available, {
+          trackVideoId: trackId,
+          title: meta.title,
+          artist: meta.artist,
+          composer: meta.composer ?? null,
+          album: meta.album ?? null,
+          durationSec: meta.durationSec ?? null,
+          language: meta.language ?? null,
+          releaseYear: meta.releaseYear ?? null,
+          isrc: meta.isrc ?? null,
+        })
+      : {
+          videoId: available.videoId,
+          channel: null,
+        };
+
+    if (embeddedVerified) {
+      const sameTrack = prev.availableVideoId === trackId;
+      const verifiedOffset = getVerifiedSyncOffset(trackId, available.videoId);
+      syncController.destroy();
+      useVideo.setState({
+        trackVideoId: trackId,
+        availableVideoId: trackId,
+        mediaVideoId: available.videoId,
+        videoSource: 'embedded',
+        videoChannel: embeddedVerified.channel || meta?.artist || null,
+        discoveryStatus: 'available',
+        discovering: false,
+        aspect: available.aspect,
+        heights: available.heights,
+        maxFps: available.maxFps,
+        syncOffsetSec: verifiedOffset,
+        mode: sameTrack ? prev.mode : 'artwork',
+        loading: sameTrack ? prev.loading : false,
+        error: null,
+        ...(sameTrack ? {} : { videoId: null, activeHeight: null, activeFps: null }),
+      });
+      void refresh();
+      return;
+    }
+
+    // Embedded widescreen stream failed official MV verification (e.g. it is a lyric video,
+    // visualizer, audio-only, cover, or fan upload): exclude it and discover the true official MV.
+    trackLog.i(
+      `video: rejected non-official embedded stream (${available.title ?? available.videoId}); searching for official music video`,
+      trackId,
+    );
+    excludedEmbeddedIds = [available.videoId];
   }
 
   // Stream recovery on the same audio-only track that already has a discovered official video
@@ -513,7 +624,7 @@ export function followVideo(engine: YouTubeEngine, audio: HTMLAudioElement, meta
     return;
   }
 
-  runBackgroundDiscovery(engine, meta, run, false);
+  runBackgroundDiscovery(engine, meta, run, false, excludedEmbeddedIds);
   void refresh();
 }
 
@@ -522,6 +633,8 @@ export function stopVideo(): void {
   discoveryRun++;
   source = null;
   activeMeta = null;
+  syncController.setMode('artwork');
+  syncController.setTrackContext({ trackId: null, videoId: null, syncOffsetSec: 0, mode: 'artwork' });
   resetVideoForTrack();
   void refresh();
 }
@@ -562,6 +675,69 @@ function waitForInitialPrebuffer(video: HTMLVideoElement, isCurrent: () => boole
   });
 }
 
+/** Waits for <video> to finish an explicit seek and have playable frames, bounded by timeout. */
+function waitForVideoSeekReady(video: HTMLVideoElement, isCurrent: () => boolean): Promise<void> {
+  if (!video.seeking && video.readyState >= 3) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.removeEventListener('seeked', check);
+      video.removeEventListener('canplay', check);
+      resolve();
+    };
+    const check = () => {
+      if (!isCurrent() || (!video.seeking && video.readyState >= 3)) finish();
+    };
+    const timer = setTimeout(finish, 2_000);
+    video.addEventListener('seeked', check);
+    video.addEventListener('canplay', check);
+    check();
+  });
+}
+
+/**
+ * Atomic Audio Mode -> Video Song Mode handoff:
+ * 1. Reads live audio timestamp and play/pause state.
+ * 2. Immediately pauses & mutes separate <audio> (prevents any duplicate audio).
+ * 3. Aligns <video> to the exact corresponding timestamp.
+ * 4. Unmutes <video> with the player's current volume/mute settings and resumes if playing.
+ */
+async function handoffToNativeVideoAudio(
+  audio: HTMLAudioElement,
+  video: HTMLVideoElement,
+  syncOffsetSec: number,
+  isCurrent: () => boolean,
+): Promise<void> {
+  const wasPlaying = !audio.paused || usePlayer.getState().status === 'playing';
+  const liveAudioSec = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const videoDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+  const targetVideoSec = computeTargetVideoTime(liveAudioSec, syncOffsetSec, videoDur);
+
+  // Stop & mute separate audio source immediately so only the official video produces sound
+  audio.muted = true;
+  if (!audio.paused) audio.pause();
+
+  if (Math.abs(video.currentTime - targetVideoSec) > 0.15) {
+    video.currentTime = targetVideoSec;
+    await waitForVideoSeekReady(video, isCurrent);
+    if (!isCurrent()) return;
+  }
+
+  const { volume, muted } = usePlayer.getState();
+  video.playbackRate = audio.playbackRate || 1;
+  video.volume = muted ? 0 : Math.min(1, Math.max(0, volume));
+  video.muted = muted;
+
+  if (wasPlaying) {
+    await video.play().catch(() => {});
+  } else if (!video.paused) {
+    video.pause();
+  }
+}
+
 async function refresh(): Promise<void> {
   const run = ++generation;
   const state = useVideo.getState();
@@ -581,13 +757,19 @@ async function refresh(): Promise<void> {
   // Fast path: same video is already loaded -> switch quality IN-PLACE without restarting the stream!
   if (player && loadedMediaId === targetMediaId && loadedStream) {
     if (quality === loadedQuality) {
-      useVideo.setState({ videoId: targetTrackId, loading: false, error: null });
-      sync(false);
+      if (!useVideo.getState().videoOwnsPlayback) {
+        await handoffToNativeVideoAudio(wanted.audio, getVideoElement(), state.syncOffsetSec, () => run === generation);
+        if (run !== generation) return;
+      }
+      useVideo.setState({ videoId: targetTrackId, videoOwnsPlayback: true, loading: false, error: null, syncStatus: 'synced', lastDriftMs: 0 });
       return;
     }
     if (applyQualityInPlace(player, quality, caps)) {
-      useVideo.setState({ videoId: targetTrackId, loading: false, error: null });
-      sync(false);
+      if (!useVideo.getState().videoOwnsPlayback) {
+        await handoffToNativeVideoAudio(wanted.audio, getVideoElement(), state.syncOffsetSec, () => run === generation);
+        if (run !== generation) return;
+      }
+      useVideo.setState({ videoId: targetTrackId, videoOwnsPlayback: true, loading: false, error: null, syncStatus: 'synced', lastDriftMs: 0 });
       return;
     }
   }
@@ -602,11 +784,16 @@ async function refresh(): Promise<void> {
       wanted.engine.invalidateVideoCache(targetMediaId);
     }
     await unload();
+    // Ensure separate audio remains unmuted & active in Audio Mode
+    const { volume, muted } = usePlayer.getState();
+    wanted.audio.muted = muted;
+    wanted.audio.volume = muted ? 0 : Math.min(1, Math.max(0, volume));
     useVideo.setState({
       availableVideoId: targetMediaId === targetTrackId ? targetTrackId : null,
       mediaVideoId: targetMediaId === targetTrackId ? targetMediaId : null,
-      discoveryStatus: 'unavailable',
+      discoveryStatus: 'failed',
       mode: 'artwork',
+      videoOwnsPlayback: false,
       loading: false,
       error: UNAVAILABLE_VIDEO_MESSAGE,
     });
@@ -615,12 +802,16 @@ async function refresh(): Promise<void> {
 
   const sameMedia = stream.videoId === loadedMediaId;
   if (sameMedia && stream.codecFamily === loadedCodecFamily && player && applyQualityInPlace(player, quality, caps)) {
-    useVideo.setState({ videoId: targetTrackId, loading: false, error: null });
-    sync(false);
+    if (!useVideo.getState().videoOwnsPlayback) {
+      await handoffToNativeVideoAudio(wanted.audio, getVideoElement(), state.syncOffsetSec, () => run === generation);
+      if (run !== generation) return;
+    }
+    useVideo.setState({ videoId: targetTrackId, videoOwnsPlayback: true, loading: false, error: null, syncStatus: 'synced', lastDriftMs: 0 });
     return;
   }
 
-  const resumeAt = wanted.audio.currentTime;
+  const syncOffsetSec = getVerifiedSyncOffset(targetTrackId, stream.videoId);
+  const initialHintSec = computeTargetVideoTime(wanted.audio.currentTime, syncOffsetSec);
   await unload(sameMedia);
   if (run !== generation) return;
 
@@ -628,11 +819,11 @@ async function refresh(): Promise<void> {
   loadedCodecFamily = stream.codecFamily;
   loadedStream = stream;
   loadedQuality = quality;
-  lastAutoSeekAt = 0;
   abrController = new AdaptiveAbrController(caps.maxSmoothHeight);
   diagnostics.resetForNewStream(caps.maxSmoothHeight, caps.hardwareAccelerated);
 
   const video = getVideoElement();
+  // Keep video muted ONLY while buffering so separate audio never overlaps during load
   video.muted = true;
 
   try {
@@ -655,7 +846,7 @@ async function refresh(): Promise<void> {
 
     await shakaPlayer.load(
       `data:application/dash+xml;base64,${btoa(stream.manifest)}`,
-      resumeAt,
+      initialHintSec,
       'application/dash+xml',
     );
     if (run !== generation) return;
@@ -669,16 +860,24 @@ async function refresh(): Promise<void> {
     diagnostics.attach(video);
     bindRecoveryListeners(shakaPlayer, video);
 
+    // Detach any dual-element sync listeners completely — the official video drives both picture AND native audio!
+    syncController.destroy();
+
+    // Atomic handoff: pause & mute <audio>, align <video> to live timestamp, unmute & play <video>
+    await handoffToNativeVideoAudio(wanted.audio, video, syncOffsetSec, () => run === generation);
+    if (run !== generation) return;
+
     const active = shakaPlayer.getVariantTracks().find((t) => t.active);
     const activeTier = (active ? variantTier(active) : null) ?? active?.height ?? null;
     const activeFps = active?.frameRate ? normalizeSourceFps(active.frameRate) : null;
     trackLog.i(
-      `video: ${activeTier ?? '?'}p${activeFps ? `@${activeFps}fps` : ''} ${active?.videoCodec ?? ''} (${quality === 'auto' ? 'auto' : qualityLabel(quality)}, HW=${caps.hardwareAccelerated})`,
+      `video: ${activeTier ?? '?'}p${activeFps ? `@${activeFps}fps` : ''} ${active?.videoCodec ?? ''} [native video audio] (${quality === 'auto' ? 'auto' : qualityLabel(quality)}, HW=${caps.hardwareAccelerated})`,
       stream.videoId,
     );
 
     useVideo.setState({
       videoId: targetTrackId,
+      videoOwnsPlayback: true,
       loading: false,
       error: null,
       aspect: stream.aspect,
@@ -686,10 +885,11 @@ async function refresh(): Promise<void> {
       maxFps: stream.maxFps,
       activeHeight: activeTier,
       activeFps,
+      syncOffsetSec,
+      syncStatus: 'synced',
+      lastDriftMs: 0,
     });
 
-    sync(true);
-    syncTimer ??= setInterval(() => sync(false), SYNC_EVERY_MS);
     telemetryTimer ??= setInterval(runTelemetryTick, TELEMETRY_EVERY_MS);
   } catch (error) {
     if (run !== generation) return;
@@ -698,8 +898,11 @@ async function refresh(): Promise<void> {
     loadedCodecFamily = null;
     loadedStream = null;
     loadedQuality = null;
+    video.muted = true;
+    if (!video.paused) video.pause();
+    syncController.setMode('artwork');
     if (quality !== 'auto') {
-      useVideo.setState({ videoId: null, loading: true });
+      useVideo.setState({ videoId: null, videoOwnsPlayback: false, loading: true });
       trackLog.w(`video: ${qualityLabel(quality)} wouldn't play; back to Auto`, stream.videoId);
       setVideoQuality('auto');
       return;
@@ -708,11 +911,16 @@ async function refresh(): Promise<void> {
     if (stream.videoId !== targetTrackId) {
       musicVideoDiscoveryService.invalidateByVideoId(stream.videoId);
     }
+    // Restore separate audio cleanly on failure
+    const { volume, muted } = usePlayer.getState();
+    wanted.audio.muted = muted;
+    wanted.audio.volume = muted ? 0 : Math.min(1, Math.max(0, volume));
     useVideo.setState({
       availableVideoId: stream.videoId === targetTrackId ? targetTrackId : null,
       mediaVideoId: stream.videoId === targetTrackId ? stream.videoId : null,
-      discoveryStatus: 'unavailable',
+      discoveryStatus: 'failed',
       mode: 'artwork',
+      videoOwnsPlayback: false,
       loading: false,
       videoId: null,
       activeFps: null,
@@ -750,8 +958,8 @@ function unbindRecoveryListeners(video: HTMLVideoElement) {
 
 /** Stops the picture stream & clears all monitoring timers without destroying the reusable Shaka instance. */
 async function unload(keepPicture = false): Promise<void> {
-  if (syncTimer) clearInterval(syncTimer);
-  syncTimer = null;
+  syncController.setMode('artwork');
+  syncController.stopMonitoring();
   if (telemetryTimer) clearInterval(telemetryTimer);
   telemetryTimer = null;
   diagnostics.detach();
@@ -761,82 +969,8 @@ async function unload(keepPicture = false): Promise<void> {
   loadedQuality = null;
   const video = getVideoElement();
   unbindRecoveryListeners(video);
+  video.muted = true;
   if (!video.paused) video.pause();
-  if (!keepPicture) useVideo.setState({ videoId: null, loading: false, activeHeight: null, activeFps: null });
+  if (!keepPicture) useVideo.setState({ videoId: null, videoOwnsPlayback: false, loading: false, activeHeight: null, activeFps: null });
   await player?.unload().catch(() => {});
-}
-
-const onAudioEvent = () => sync(false);
-const onAudioSeeked = () => sync(true);
-
-function listen(audio: HTMLAudioElement) {
-  if (listening === audio) return;
-  if (listening) {
-    for (const type of ['play', 'pause', 'ratechange'] as const) {
-      listening.removeEventListener(type, onAudioEvent);
-    }
-    listening.removeEventListener('seeked', onAudioSeeked);
-  }
-  for (const type of ['play', 'pause', 'ratechange'] as const) {
-    audio.addEventListener(type, onAudioEvent);
-  }
-  audio.addEventListener('seeked', onAudioSeeked);
-  listening = audio;
-}
-
-/**
- * Holds the muted picture smoothly to the single active audio clock:
- * - Preserves exact 1:1 native frame cadence inside the 60ms deadzone (zero artificial drops on 24/30/60/120 FPS).
- * - Uses subtle proportional nudging (<= ±4%) for small drift.
- * - Avoids flushing the decode buffer with repeated seeks while buffering.
- */
-function sync(forceSeek = false) {
-  const audio = source?.audio;
-  const video = getVideoElement();
-  const state = useVideo.getState();
-  if (
-    !audio ||
-    state.mode !== 'video' ||
-    !loadedMediaId ||
-    !state.videoId ||
-    state.videoId !== state.availableVideoId ||
-    video.readyState < HTMLMediaElement.HAVE_METADATA
-  ) {
-    if (!video.paused) video.pause();
-    return;
-  }
-  if (!video.muted) video.muted = true;
-
-  // If an official MV is slightly shorter than the album audio cut, hold cleanly on its last frame while audio finishes.
-  if (Number.isFinite(video.duration) && video.duration > 0 && audio.currentTime >= video.duration - 0.15) {
-    if (!video.paused) video.pause();
-    return;
-  }
-
-  const nowMs = Date.now();
-  const adjustment = computeSyncAdjustment({
-    audioTime: audio.currentTime,
-    videoTime: video.currentTime,
-    audioRate: audio.playbackRate,
-    audioPaused: audio.paused,
-    videoReady: video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA,
-    isBuffering: Boolean(player?.isBuffering()),
-    nowMs,
-    lastSeekAtMs: lastAutoSeekAt,
-    forceSeek,
-  });
-
-  if (adjustment.action === 'seek' && adjustment.targetTime !== undefined) {
-    video.currentTime = adjustment.targetTime;
-    if (!forceSeek) lastAutoSeekAt = nowMs;
-  }
-  if (Math.abs(video.playbackRate - adjustment.playbackRate) > 0.001) {
-    video.playbackRate = adjustment.playbackRate;
-  }
-
-  if (audio.paused && !video.paused) {
-    video.pause();
-  } else if (!audio.paused && video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-    void video.play().catch(() => {});
-  }
 }

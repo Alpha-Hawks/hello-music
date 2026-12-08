@@ -45,6 +45,7 @@ export function AlbumArtwork({
   className?: string;
 }) {
   const [layers, setLayers] = useState<Layer[]>([]);
+  const [retry, setRetry] = useState(0);
   const next = useRef(0);
   const current = useRef({ videoId, artworkUrl });
   current.current = { videoId, artworkUrl };
@@ -53,9 +54,10 @@ export function AlbumArtwork({
   const aspectCb = useRef(onAspectChange);
   aspectCb.current = onAspectChange;
 
-  // Immediately clear stale covers whenever the active song changes.
+  // Immediately clear any previous song's layers on track change so stale artwork never lingers.
   useEffect(() => {
-    setLayers((all) => all.map((l) => (l.videoId === videoId ? l : { ...l, shown: false })));
+    setLayers((all) => all.filter((l) => l.videoId === videoId));
+    setRetry(0);
   }, [videoId]);
 
   useEffect(() => {
@@ -112,15 +114,23 @@ export function AlbumArtwork({
         .catch(() => undefined);
     }
 
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     void decodeBestArtwork(candidates).then((result) => {
-      if (!result || !isCurrent()) return;
-      return pushLayer(result.url, result.image, false);
+      if (!isCurrent()) return;
+      if (result) return pushLayer(result.url, result.image, false);
+      // Retry loading the exact same artwork once on transient network errors; never substitute another cover.
+      if (retry === 0) {
+        retryTimer = setTimeout(() => {
+          if (isCurrent()) setRetry(1);
+        }, 1500);
+      }
     });
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [videoId, artworkUrl]);
+  }, [videoId, artworkUrl, retry]);
 
   // Remove faded-out previous track layers after transition finishes.
   useEffect(() => {
@@ -132,7 +142,7 @@ export function AlbumArtwork({
   const top = [...layers].reverse().find((l) => l.shown && l.videoId === videoId);
   return (
     <div
-      className={`overflow-hidden ${/\b(absolute|fixed|sticky)\b/.test(className) ? '' : 'relative '}${className}`}
+      className={`overflow-hidden ${top ? '' : 'bg-quinary/30 '}${/\b(absolute|fixed|sticky)\b/.test(className) ? '' : 'relative '}${className}`}
       data-art-url={top?.url ?? artworkUrl ?? undefined}
       data-art-size={top?.size}
       aria-busy={!top || undefined}

@@ -8,9 +8,9 @@ import { browseHref } from './links';
 import { CircleLockup, SquareLockup, TrackLockup, VideoLockup } from './Lockups';
 import { playList } from './play';
 
-// Arrow buttons (report §2): 28×52 glass pills, only ≥1000px, shown on shelf hover.
+// Arrow buttons: tall glass pills (32×96), only ≥1000px, shown on shelf hover.
 const arrow =
-  'absolute top-1/2 z-3 hidden h-13 w-7 -translate-y-1/2 place-items-center rounded-pill bg-thin-material text-secondary opacity-0 transition-[opacity,background-color,color] duration-(--duration-arrow) ease-linear [backdrop-filter:saturate(180%)_blur(60px)] hover:text-primary disabled:pointer-events-none lg:grid lg:enabled:group-hover/shelf:opacity-100';
+  'absolute top-1/2 z-3 hidden h-24 w-8 -translate-y-1/2 place-items-center rounded-pill bg-thin-material text-secondary opacity-0 transition-[opacity,background-color,color] duration-(--duration-arrow) ease-linear [backdrop-filter:saturate(180%)_blur(60px)] hover:text-primary disabled:pointer-events-none lg:grid lg:enabled:group-hover/shelf:opacity-100';
 
 function renderItem(shelf: Shelf, item: MusicItem): ReactNode {
   switch (shelf.layout) {
@@ -52,8 +52,10 @@ export function ShelfScroller({ kind, children }: { kind: ShelfKind; children: R
   const page = (direction: 1 | -1) => {
     const el = list.current;
     if (!el) return;
-    const gutter = Number.parseFloat(getComputedStyle(el).paddingInlineStart) || 0;
-    el.scrollBy({ left: direction * (el.clientWidth - gutter * 2), behavior: 'smooth' });
+    const style = getComputedStyle(el);
+    const padStart = Number.parseFloat(style.paddingInlineStart) || 0;
+    const padEnd = Number.parseFloat(style.paddingInlineEnd) || 0;
+    el.scrollBy({ left: direction * Math.max(120, el.clientWidth - padStart - padEnd), behavior: 'smooth' });
   };
 
   return (
@@ -64,7 +66,7 @@ export function ShelfScroller({ kind, children }: { kind: ShelfKind; children: R
         disabled={edges.start}
         onClick={() => page(-1)}
       >
-        <ChevronLeft size={20} strokeWidth={2.4} />
+        <ChevronLeft size={24} strokeWidth={2.4} />
       </button>
       <ul ref={list} className={`${shelfList} ${shelfKinds[kind]}`} onScroll={measure}>
         {children}
@@ -75,7 +77,7 @@ export function ShelfScroller({ kind, children }: { kind: ShelfKind; children: R
         disabled={edges.end}
         onClick={() => page(1)}
       >
-        <ChevronRight size={20} strokeWidth={2.4} />
+        <ChevronRight size={24} strokeWidth={2.4} />
       </button>
     </div>
   );

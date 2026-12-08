@@ -7,7 +7,6 @@ import { VideoSurface } from '@/components/music/VideoSurface';
 import { albumHref, artistHref } from '@/components/music/links';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { artistCredits, creditSegments } from '@/lib/artistCredits';
-import { invalidateAlbumArt } from '@/data/artwork/albumArt';
 import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
 import { invalidateDecodedArtwork } from '@/lib/artworkCache';
 import { cachedLetterboxCrop, cropTransformStyle, measureLetterboxCrop, type LetterboxCrop } from '@/lib/artworkCrop';
@@ -112,11 +111,13 @@ export function Lcd() {
   const video = useHasVideo(nowPlaying?.videoId);
   const artCandidates = useMemo(() => artworkCandidates(nowPlaying?.artworkUrl, 68), [nowPlaying?.artworkUrl]);
   const [artIndex, setArtIndex] = useState(0);
+  const [artRetry, setArtRetry] = useState(0);
   const [artLoaded, setArtLoaded] = useState(false);
   const thumbUrl = artCandidates[artIndex] ?? null;
   const [crop, setCrop] = useState<LetterboxCrop | null>(() => cachedLetterboxCrop(thumbUrl));
   useEffect(() => {
     setArtIndex(0);
+    setArtRetry(0);
     setArtLoaded(false);
     setCrop(cachedLetterboxCrop(artCandidates[0]));
   }, [nowPlaying?.videoId, nowPlaying?.artworkUrl, artCandidates]);
@@ -137,14 +138,14 @@ export function Lcd() {
     >
       {/* As Apple's: the artwork opens the full-screen player, with an expand glyph on hover. */}
       <button
-        // A music video plays here in small, at 16:9.
-        className={`group/art relative block h-[34px] overflow-hidden rounded-[6px] p-0 transition-[filter,opacity] ${video ? 'w-[60px] bg-black' : artLoaded ? 'w-[34px]' : 'w-[34px] bg-quinary/40'}`}
+        // A music video plays here in small, at 16:9. Blurs & softens alongside the names while seeking so the elapsed time stays crisp.
+        className={`group/art relative block h-[34px] overflow-hidden rounded-[6px] p-0 transition-[filter,opacity] group-has-[[data-scrubber]:hover]/lcd:opacity-30 group-has-[[data-scrubber]:hover]/lcd:blur-[3px] group-has-[[data-dragging]]/lcd:opacity-30 group-has-[[data-dragging]]/lcd:blur-[3px] ${video ? 'w-[60px] bg-black' : artLoaded ? 'w-[34px]' : 'w-[34px] bg-quinary/40'}`}
         aria-label="Open full screen player"
         onClick={() => openFullScreen(true)}
       >
         {thumbUrl && (
           <img
-            key={`${videoId}-${thumbUrl}`}
+            key={`${videoId}-${thumbUrl}#${artRetry}`}
             src={thumbUrl}
             width={34}
             height={34}
@@ -172,11 +173,13 @@ export function Lcd() {
             }}
             onError={() => {
               invalidateDecodedArtwork(thumbUrl);
-              invalidateAlbumArt(thumbUrl);
               if (artIndex + 1 < artCandidates.length) {
                 setArtLoaded(false);
+                setArtRetry(0);
                 setCrop(cachedLetterboxCrop(artCandidates[artIndex + 1]));
                 setArtIndex((i) => i + 1);
+              } else if (artRetry === 0) {
+                setTimeout(() => setArtRetry(1), 1500);
               }
             }}
           />
@@ -245,11 +248,11 @@ function Progress() {
       <span ref={elapsed} className={`${time} left-0`} />
       <span ref={remaining} className={`${time} right-0`} />
       <div
-        className="absolute inset-x-0 bottom-1.5 h-0.5 overflow-hidden rounded-[1px] bg-quaternary transition-[height,left,right] duration-100 ease-in group-hover/scrub:bottom-[5px] group-hover/scrub:h-1 group-data-dragging/scrub:bottom-[5px] group-data-dragging/scrub:h-1"
+        className="absolute inset-x-0 bottom-1.5 h-[3px] overflow-hidden rounded-[999px] bg-quaternary transition-[height,bottom] duration-100 ease-in group-hover/scrub:bottom-[4.5px] group-hover/scrub:h-[5px] group-data-dragging/scrub:bottom-[4.5px] group-data-dragging/scrub:h-[5px]"
         aria-hidden="true"
       >
         <MixWindowHighlight />
-        <div ref={bar} className="relative size-full origin-left scale-x-(--progress) bg-secondary [--progress:0]" />
+        <div ref={bar} className="relative size-full origin-left scale-x-(--progress) rounded-[999px] bg-secondary [--progress:0]" />
       </div>
     </div>
   );

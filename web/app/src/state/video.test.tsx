@@ -4,10 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { usePlayer } from '@/state/player';
+import { getPlayhead, usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import {
   getVideoElement,
+  isVideoAudioActive,
+  registerExitVideoHandoff,
   registerVideoRetryHandler,
   resetVideoForTrack,
   setVideoMode,
@@ -248,5 +250,49 @@ describe('Album-first video state & Convert to Video controls', () => {
     });
     expect(useVideo.getState().mode).toBe('video');
     expect(useUi.getState().fullScreen).toBe(true);
+  });
+
+  it('uses <video> as the sole audio, seek, playhead, and volume source in Video Song mode and hands off cleanly back to Audio mode', () => {
+    const video = getVideoElement();
+    Object.defineProperty(video, 'duration', { configurable: true, value: 210 });
+    let handoffCalled = 0;
+    registerExitVideoHandoff(() => {
+      handoffCalled++;
+    });
+
+    usePlayer.setState({ nowPlaying: SONG_WITH_VIDEO, status: 'playing', volume: 0.8, muted: false });
+    useVideo.setState({
+      availableVideoId: SONG_WITH_VIDEO.videoId,
+      videoId: SONG_WITH_VIDEO.videoId,
+      mode: 'video',
+      videoOwnsPlayback: true,
+      loading: false,
+    });
+
+    expect(isVideoAudioActive()).toBe(true);
+
+    // Volume & mute controls apply directly to <video>
+    usePlayer.getState().setVolume(0.45);
+    expect(video.volume).toBeCloseTo(0.45, 2);
+    expect(video.muted).toBe(false);
+
+    usePlayer.getState().toggleMute();
+    expect(video.muted).toBe(true);
+    usePlayer.getState().toggleMute();
+    expect(video.muted).toBe(false);
+
+    // Seeking & playhead read/write directly on <video>
+    usePlayer.getState().seek(92);
+    expect(video.currentTime).toBe(92);
+    expect(getPlayhead()?.sec).toBe(92);
+
+    // Switching back to Audio mode invokes handoff, mutes & pauses <video>, and releases videoOwnsPlayback
+    setVideoMode('artwork');
+    expect(handoffCalled).toBe(1);
+    expect(video.muted).toBe(true);
+    expect(video.paused).toBe(true);
+    expect(isVideoAudioActive()).toBe(false);
+
+    registerExitVideoHandoff(null);
   });
 });

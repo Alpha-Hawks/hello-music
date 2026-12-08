@@ -32,7 +32,10 @@ import {
   type Paged,
 } from './api';
 import { isLibrarySection, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
+import { fetchComposerDiscovery } from './composerDiscovery';
 import { fetchLanguageDiscovery } from './languageDiscovery';
+import { fetchLanguageMoodSongs, getMoodAlbum, type MoodId } from './moodDiscovery';
+import type { FeaturedComposer } from '@/data/composers';
 import type { LanguageId } from '@/state/language';
 import type { AlbumPage, BrowseLink, BrowsePage, HeaderInfo, PlaylistPage, Shelf, Track } from './types';
 
@@ -137,6 +140,35 @@ export const languageDiscoveryQuery = (selected: readonly LanguageId[]) => {
 export function useLanguageDiscovery(selected: readonly LanguageId[], enabled = true) {
   const { ready } = useYouTubeReady();
   return useQuery({ ...languageDiscoveryQuery(selected), enabled: ready && enabled });
+}
+
+export const composerDiscoveryQuery = (composer: FeaturedComposer) =>
+  queryOptions({
+    queryKey: ['music', 'composer-discovery', composer.id],
+    queryFn: () => fetchComposerDiscovery(composer),
+    staleTime: STALE,
+  });
+
+export function useComposerDiscovery(composer: FeaturedComposer | null, enabled = true) {
+  const { ready } = useYouTubeReady();
+  return useQuery({
+    queryKey: ['music', 'composer-discovery', composer?.id ?? 'none'],
+    queryFn: () => fetchComposerDiscovery(composer!),
+    staleTime: STALE,
+    enabled: ready && enabled && composer !== null,
+  });
+}
+
+export function useLanguageMoodSongs(selected: readonly LanguageId[], moodId: MoodId | null, enabled = true) {
+  const { ready } = useYouTubeReady();
+  const normalized = [...new Set(selected.filter((id) => id !== 'all'))].sort();
+  const mood = getMoodAlbum(moodId);
+  return useQuery({
+    queryKey: ['music', 'language-mood', moodId ?? 'none', ...normalized],
+    queryFn: () => fetchLanguageMoodSongs(normalized, mood!),
+    staleTime: STALE,
+    enabled: ready && enabled && mood !== null && normalized.length > 0,
+  });
 }
 export function usePlaylist(id: string) {
   const { ready } = useYouTubeReady();

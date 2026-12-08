@@ -35,11 +35,6 @@ function proxied(raw: string): string | null {
 let installed = false;
 let proxyEnabled = true;
 
-/** Enables or disables the `/__proxy/` fetch/XHR rewrite (disabled when a real browser extension is active). */
-export function setLocalProxyEnabled(enabled: boolean): void {
-  proxyEnabled = enabled;
-}
-
 /** Routes the page's fetch and XHR calls to YouTube through the local proxy. */
 export function installLocalProxy(): void {
   if (installed || typeof window === 'undefined') return;

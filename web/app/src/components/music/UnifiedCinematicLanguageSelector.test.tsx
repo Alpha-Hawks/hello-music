@@ -82,12 +82,12 @@ describe('UnifiedCinematicLanguageSelector — ONE Single 8-Actor Composition', 
     const composition = container.querySelector('[data-unified-composition]') as HTMLElement;
     expect(composition).not.toBeNull();
 
-    // 1. All 8 actors appear together simultaneously inside the ONE shared composition
+    // 1. All 7 actors appear together simultaneously inside the ONE shared composition
     const actorButtons = [...composition.querySelectorAll('[data-unified-actor]')] as HTMLButtonElement[];
-    expect(actorButtons.length).toBe(8);
+    expect(actorButtons.length).toBe(7);
 
-    // 2. Initially all 8 actors are dark silhouettes (`data-state="idle"`), zero illuminated
-    expect(composition.querySelectorAll('[data-state="idle"]').length).toBe(8);
+    // 2. Initially all 7 actors are dark silhouettes (`data-state="idle"`), zero illuminated
+    expect(composition.querySelectorAll('[data-state="idle"]').length).toBe(7);
     expect(composition.querySelectorAll('[data-state="illuminated"]').length).toBe(0);
 
     // Capture exact DOM references to prove switching actors NEVER replaces the composition or actor elements
@@ -99,9 +99,8 @@ describe('UnifiedCinematicLanguageSelector — ONE Single 8-Actor Composition', 
       ['tamil', 'Rajinikanth', 'Tamil'],
       ['malayalam', 'Mohanlal', 'Malayalam'],
       ['kannada', 'Yash', 'Kannada'],
-      ['english', 'Tom Cruise', 'English'],
+      ['english', 'Ed Sheeran', 'English'],
       ['punjabi', 'Diljit Dosanjh', 'Punjabi'],
-      ['bengali', 'Prosenjit Chatterjee', 'Bengali'],
     ];
 
     for (const [langId, actorName, langLabel] of expectedMapping) {
@@ -113,12 +112,12 @@ describe('UnifiedCinematicLanguageSelector — ONE Single 8-Actor Composition', 
         target.click();
       });
 
-      // Exactly ONE actor glows (`illuminated`), all 7 others remain darkened silhouettes (`dimmed`)
+      // Exactly ONE actor glows (`illuminated`), all 6 others remain darkened silhouettes (`dimmed`)
       const illuminated = composition.querySelectorAll('[data-state="illuminated"]');
       const dimmed = composition.querySelectorAll('[data-state="dimmed"]');
       expect(illuminated.length).toBe(1);
       expect(illuminated[0]).toBe(initialNodes.get(langId));
-      expect(dimmed.length).toBe(7);
+      expect(dimmed.length).toBe(6);
 
       // Exact same composition element & exact same 8 actor DOM nodes preserved in place
       expect(container.querySelector('[data-unified-composition]')).toBe(composition);
@@ -134,7 +133,7 @@ describe('UnifiedCinematicLanguageSelector — ONE Single 8-Actor Composition', 
 
     // Verify every actor has a distinct local verified photo
     const uniqueImgs = new Set(UNIFIED_ACTORS.map((a) => a.imageUrl));
-    expect(uniqueImgs.size).toBe(8);
+    expect(uniqueImgs.size).toBe(7);
   });
 
   it('opens from HomePage Explore Languages button and displays individual songs for the chosen actor language', async () => {

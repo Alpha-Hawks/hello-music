@@ -3,11 +3,18 @@ import { useNavigate } from 'react-router';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 
-/** Typing in a field shouldn't trigger the player. */
+/** Typing in a text field shouldn't trigger player shortcuts. */
 function typing(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
   if (!element) return false;
-  return element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName);
+  if (element.isContentEditable) return true;
+  if (/^(TEXTAREA|SELECT)$/.test(element.tagName)) return true;
+  if (element.tagName === 'INPUT') {
+    const type = (element as HTMLInputElement).type.toLowerCase();
+    // Range sliders (volume) and button-like inputs should still allow Space play/pause.
+    return !/^(range|checkbox|radio|button|submit|reset)$/.test(type);
+  }
+  return false;
 }
 
 function focusSearch(navigate: ReturnType<typeof useNavigate>) {
@@ -43,9 +50,11 @@ export function useKeyboardShortcuts() {
       }
       if (typing(event.target)) return;
 
-      if (event.key === ' ' && !command) {
-        // A focused button already answers Space itself.
-        if ((event.target as HTMLElement | null)?.closest('button, a, [role="slider"]')) return;
+      if ((event.key === ' ' || event.code === 'Space') && !command) {
+        if (event.repeat) return;
+        // Let open menus and modal dialogs handle Space for their own items.
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('[role="menu"], [role="dialog"]:not([data-full-screen])')) return;
         event.preventDefault();
         return player.togglePlay();
       }
@@ -56,7 +65,8 @@ export function useKeyboardShortcuts() {
       if (event.key === 'Escape') {
         const ui = useUi.getState();
         // A menu or dialog over the player closes first, on its own.
-        if ((event.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]:not([data-full-screen])')) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('[role="menu"], [role="dialog"]:not([data-full-screen])')) return;
         if (ui.fullScreen) ui.setFullScreen(false);
         else if (ui.sidePanel) ui.closeSidePanel();
         return;

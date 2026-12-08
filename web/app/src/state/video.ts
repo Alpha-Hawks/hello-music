@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { VideoSourceTier } from '@/data/video/musicVideoDiscovery';
+import type { SyncStatus } from '@/playback/youtube/playbackSyncController';
 
 /**
  * A music video's picture (playback/youtube/videoDeck.ts plays it).
@@ -11,9 +12,9 @@ import type { VideoSourceTier } from '@/data/video/musicVideoDiscovery';
  */
 export type VideoQuality = 'auto' | number;
 export type PlayerVisualMode = 'artwork' | 'video';
-export type VideoDiscoveryStatus = 'idle' | 'discovering' | 'available' | 'unavailable';
+export type VideoDiscoveryStatus = 'idle' | 'discovering' | 'available' | 'unavailable' | 'failed';
 
-export const UNAVAILABLE_VIDEO_MESSAGE = 'Official music video not available.';
+export const UNAVAILABLE_VIDEO_MESSAGE = 'Official video song unavailable.';
 
 interface VideoState {
   /** The playing track currently tracked by video discovery (even when no official video is available). */
@@ -54,6 +55,14 @@ interface VideoState {
   activeHeight: number | null;
   /** The native frame rate currently playing on screen (24/25/30/50/60/120). */
   activeFps: number | null;
+  /** Live audio-video synchronization status from PlaybackSyncController. */
+  syncStatus: SyncStatus;
+  /** Verified track-to-video offset in seconds (0 unless confirmed for this exact mapping). */
+  syncOffsetSec: number;
+  /** Latest measured audio-video drift in milliseconds. */
+  lastDriftMs: number;
+  /** True while Video Song mode is the sole active playback & audio output source (separate <audio> is paused & muted). */
+  videoOwnsPlayback: boolean;
 }
 
 const QUALITY_KEY = 'hellomusic:video-quality';
@@ -85,13 +94,46 @@ export const useVideo = create<VideoState>()(() => ({
   quality: storedQuality(),
   activeHeight: null,
   activeFps: null,
+  syncStatus: 'idle',
+  syncOffsetSec: 0,
+  lastDriftMs: 0,
+  videoOwnsPlayback: false,
 }));
 
 let retryHandler: (() => void) | null = null;
+let seekHandler: ((seconds: number) => Promise<void>) | null = null;
+let exitVideoHandoffHandler: (() => void) | null = null;
+
+/** Returns true when Video Song mode is actively driving both visuals and native audio output. */
+export function isVideoAudioActive(): boolean {
+  const s = useVideo.getState();
+  return s.videoOwnsPlayback && s.mode === 'video' && !!s.videoId;
+}
 
 /** Registers the playback deck's retry hook so UI controls can re-run verified discovery without circular imports. */
 export function registerVideoRetryHandler(handler: (() => void) | null): void {
   retryHandler = handler;
+}
+
+/** Registers the playback sync controller's coordinated seek handler without circular imports. */
+export function registerVideoSeekHandler(handler: ((seconds: number) => Promise<void>) | null): void {
+  seekHandler = handler;
+}
+
+/** Registers the atomic handoff callback invoked when switching from Video Song mode back to Audio mode. */
+export function registerExitVideoHandoff(handler: (() => void) | null): void {
+  exitVideoHandoffHandler = handler;
+}
+
+/**
+ * Performs a coordinated audio+video seek when video mode is active.
+ * Returns true if the sync controller handled the seek, or false if caller should seek audio directly.
+ */
+export function requestSynchronizedSeek(seconds: number): boolean {
+  const state = useVideo.getState();
+  if (!seekHandler || state.mode !== 'video' || !state.videoId) return false;
+  void seekHandler(seconds);
+  return true;
 }
 
 /** Purges the current track's cached result and re-runs official music video discovery once without interrupting audio. */
@@ -121,9 +163,17 @@ export function setVideoMode(mode: PlayerVisualMode): void {
     });
     return;
   }
-  if (element && !element.paused) element.pause();
+  // Switching back to Audio mode: hand off the live video timestamp & play state to <audio>, then mute & pause <video>.
+  if (state.videoOwnsPlayback) {
+    exitVideoHandoffHandler?.();
+  }
+  if (element) {
+    element.muted = true;
+    if (!element.paused) element.pause();
+  }
   useVideo.setState({
     mode: 'artwork',
+    videoOwnsPlayback: false,
     loading: false,
     error: null,
   });
@@ -141,7 +191,10 @@ export function toggleVideoMode(): void {
 
 /** Immediately restores album artwork mode and clears video availability when switching or stopping tracks. */
 export function resetVideoForTrack(): void {
-  if (element && !element.paused) element.pause();
+  if (element) {
+    element.muted = true;
+    if (!element.paused) element.pause();
+  }
   useVideo.setState({
     trackVideoId: null,
     availableVideoId: null,
@@ -152,6 +205,7 @@ export function resetVideoForTrack(): void {
     retryAttempted: false,
     discovering: false,
     mode: 'artwork',
+    videoOwnsPlayback: false,
     loading: false,
     error: null,
     videoId: null,
@@ -159,6 +213,9 @@ export function resetVideoForTrack(): void {
     maxFps: null,
     activeHeight: null,
     activeFps: null,
+    syncStatus: 'idle',
+    syncOffsetSec: 0,
+    lastDriftMs: 0,
   });
 }
 

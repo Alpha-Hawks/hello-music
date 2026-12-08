@@ -167,10 +167,10 @@ export const CINEMATIC_LANGUAGES: readonly CinematicLanguageShowcase[] = [
         objectPosition: '50% 18%',
       },
       {
-        name: 'Tom Cruise',
-        originalUrl: 'https://upload.wikimedia.org/wikipedia/commons/2/23/Tom_Cruise_at_53rd_Saturn_Awards_2026-01.jpg',
-        width: 1600,
-        height: 2000,
+        name: 'Ed Sheeran',
+        originalUrl: 'https://upload.wikimedia.org/wikipedia/commons/0/03/Ed_Sheeran_2022_%283x4_crop%29.jpg',
+        width: 880,
+        height: 1174,
         objectPosition: '50% 18%',
       },
       {

@@ -1,6 +1,5 @@
 import type { DetectedExtension } from '@hellomusic/shared/bridge';
 import { create } from 'zustand';
-import { getCachedAlbumArt, lookupAlbumArt, prefetchAlbumArt } from '@/data/artwork/albumArt';
 import type { Track } from '@/data/music/types';
 import { ensureExtension, extensionQueryKey } from '@/extension/useExtension';
 import { prefetchAlbumPalette } from '@/lib/albumPalette';
@@ -24,7 +23,13 @@ import {
   type QueueSource,
 } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
-import { resetVideoForTrack } from '@/state/video';
+import {
+  getVideoElement,
+  isVideoAudioActive,
+  requestSynchronizedSeek,
+  resetVideoForTrack,
+  useVideo,
+} from '@/state/video';
 import type { LoadedTrack, StreamStats, YouTubeEngine } from '@/playback/youtube/engine';
 import type { AutomixGraph, AutoDJSnapshot } from '@/playback/automix';
 
@@ -164,6 +169,10 @@ export function getAudio(): HTMLAudioElement | null {
  * underneath). The lyrics and the seek bars read this.
  */
 export function getPlayhead(): { sec: number; paused: boolean } | null {
+  if (isVideoAudioActive()) {
+    const video = getVideoElement();
+    return { sec: Number.isFinite(video.currentTime) ? video.currentTime : 0, paused: video.paused };
+  }
   const audio = getAudio();
   const { mixing, nowPlaying } = usePlayer.getState();
   if (mixing && graph && nowPlaying) {
@@ -218,17 +227,39 @@ function getDecks(): Promise<Deck[]> {
 function applyVolumes() {
   const { volume, muted } = usePlayer.getState();
   const level = muted ? 0 : Math.min(1, Math.max(0, volume));
+
+  // Single-source audio routing: in Video Song mode ONLY <video> produces sound; in Audio mode ONLY <audio> does.
+  if (isVideoAudioActive()) {
+    const video = getVideoElement();
+    video.volume = level;
+    video.muted = muted;
+    for (const deck of decks ?? []) {
+      deck.audio.muted = true;
+      if (!deck.audio.paused) deck.audio.pause();
+    }
+    return;
+  }
+
+  if (typeof document !== 'undefined') {
+    const video = getVideoElement();
+    video.muted = true;
+  }
+
   if (graph) {
     // Routed through Web Audio: the elements stay at 1 and the graph carries volume and the fade.
     const now = graph.ctx.currentTime;
     graph.master.gain.setTargetAtTime(level, now, 0.015);
     (decks ?? []).forEach((deck, n) => {
+      deck.audio.muted = false;
       deck.audio.volume = 1;
       graph!.decks[n]!.fader.gain.setTargetAtTime(deck.gain, now, 0.015);
     });
     return;
   }
-  for (const deck of decks ?? []) deck.audio.volume = level * deck.gain;
+  for (const deck of decks ?? []) {
+    deck.audio.muted = muted;
+    deck.audio.volume = level * deck.gain;
+  }
 }
 
 // ---- AutoMix (playback/automix): the two decks routed through Web Audio, mixed like a DJ ----
@@ -379,19 +410,11 @@ function extensionReady(): boolean {
 const artistNames = (track: Track) => track.artists.map((a) => a.name).join(', ');
 
 function hintOf(track: Track): NowPlaying {
-  const fallback = bestTrackArtwork(track.thumbnail);
-  const cached = getCachedAlbumArt({
-    videoId: track.videoId,
-    title: track.title,
-    artist: artistNames(track),
-    album: track.album?.name ?? null,
-    albumId: track.album?.id ?? null,
-  });
   return {
     videoId: track.videoId,
     title: track.title,
     artist: artistNames(track),
-    artworkUrl: cached?.url ?? fallback,
+    artworkUrl: bestTrackArtwork(track.thumbnail),
     durationSec: track.durationSec ?? 0,
     streamInfo: null,
     stream: null,
@@ -532,8 +555,8 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
 
   previous() {
     const { index, queue, repeat } = get();
-    const audio = getAudio();
-    if (audio && audio.currentTime > BACK_RESTARTS_AFTER_SEC) return get().seek(0);
+    const headSec = getPlayhead()?.sec ?? 0;
+    if (headSec > BACK_RESTARTS_AFTER_SEC) return get().seek(0);
     if (index > 0) void startAt(index - 1);
     else if (repeat === 'all' && queue.length > 1) void startAt(queue.length - 1);
     else return get().seek(0);
@@ -543,9 +566,26 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   togglePlay() {
     // A loop mix holds both elements paused: settle it onto a playing song first.
     if (graph?.dj.loopMixing) cancelCrossfade();
-    const audio = getAudio();
     const { nowPlaying, status, index } = get();
     if (!nowPlaying) return;
+
+    // Video Song mode: control <video> directly as the sole playback & audio source.
+    if (isVideoAudioActive()) {
+      const video = getVideoElement();
+      const resuming = video.paused;
+      if (partyHooks?.onLockedTransport(resuming)) return;
+      if (resuming) {
+        if (!partyHooks?.shouldDeferPlay()) {
+          void video.play().catch((e: unknown) => trackLog.w(`video play() refused: ${String(e)}`));
+        }
+      } else {
+        video.pause();
+      }
+      intent();
+      return;
+    }
+
+    const audio = getAudio();
     const resuming = !audio || audio.paused || status === 'error';
     // A routed graph left suspended (no gesture when it was built) would play silence.
     if (resuming) void graph?.ctx.resume();
@@ -565,10 +605,32 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   },
 
   seek(seconds) {
+    if (isVideoAudioActive()) {
+      cancelCrossfade();
+      const video = getVideoElement();
+      const { volume, muted, status } = get();
+      const wasPlaying = !video.paused || status === 'playing';
+      const target =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.max(0, Math.min(seconds, video.duration))
+          : Math.max(0, seconds);
+      video.currentTime = target;
+      video.volume = muted ? 0 : Math.min(1, Math.max(0, volume));
+      video.muted = muted;
+      if (wasPlaying && video.paused) {
+        void video.play().catch(() => {});
+      }
+      updatePositionState();
+      intent();
+      return;
+    }
     const audio = getAudio();
     if (!audio) return;
     cancelCrossfade();
-    audio.currentTime = Math.max(0, Math.min(seconds, audio.duration || seconds));
+    const target = Math.max(0, Math.min(seconds, audio.duration || seconds));
+    if (!requestSynchronizedSeek(target)) {
+      audio.currentTime = target;
+    }
     updatePositionState();
     intent();
   },
@@ -763,14 +825,6 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
   }
   usePlayer.setState({ index: at, nowPlaying: initialHint, status: 'loading', error: null });
   updateMediaSession(usePlayer.getState().nowPlaying);
-  resolveOfficialArtwork(
-    entry.track.videoId,
-    entry.track.title,
-    artistNames(entry.track),
-    entry.track.album?.name ?? null,
-    entry.track.album?.id ?? null,
-    initialHint.artworkUrl,
-  );
 
   if (!extensionReady()) {
     await ensureExtension().catch(() => null);
@@ -844,10 +898,18 @@ async function advance(auto: boolean): Promise<void> {
     return;
   }
   if (plan.kind === 'repeat-one') {
+    if (isVideoAudioActive()) {
+      const video = getVideoElement();
+      video.currentTime = 0;
+      void video.play().catch(() => {});
+      return;
+    }
     const audio = getAudio();
     if (audio) {
-      audio.currentTime = 0;
-      void audio.play();
+      if (!requestSynchronizedSeek(0)) {
+        audio.currentTime = 0;
+        void audio.play();
+      }
     }
     return;
   }
@@ -1069,75 +1131,27 @@ function extractSingleSourceLanguage(sourceTitle: string | undefined): string | 
   return matches.length === 1 ? matches[0]! : null;
 }
 
-function applyResolvedArtwork(videoId: string, resolvedUrl: string) {
-  preloadArtworkUrl(resolvedUrl);
-  prefetchAlbumPalette(resolvedUrl);
-  usePlayer.setState((s) => {
-    if (s.nowPlaying?.videoId !== videoId) return s;
-    const nextNowPlaying = s.nowPlaying.artworkUrl === resolvedUrl ? s.nowPlaying : { ...s.nowPlaying, artworkUrl: resolvedUrl };
-    const entry = s.queue[s.index];
-    if (entry && entry.track.videoId === videoId && entry.track.thumbnail !== resolvedUrl) {
-      const queue = [...s.queue];
-      queue[s.index] = { ...entry, track: { ...entry.track, thumbnail: resolvedUrl } };
-      return { nowPlaying: nextNowPlaying, queue };
-    }
-    return nextNowPlaying === s.nowPlaying ? s : { nowPlaying: nextNowPlaying };
-  });
-  const current = usePlayer.getState().nowPlaying;
-  if (current?.videoId === videoId) updateMediaSession(current);
-}
-
-function resolveOfficialArtwork(
-  videoId: string,
-  title: string,
-  artist: string,
-  album: string | null,
-  albumId: string | null,
-  youtubeUrl: string | null,
-) {
-  if (!title.trim() || !artist.trim()) return;
-  const query = { videoId, title, artist, album, albumId, youtubeUrl };
-  const cached = getCachedAlbumArt(query);
-  if (cached?.url) {
-    applyResolvedArtwork(videoId, cached.url);
-    return;
-  }
-  void lookupAlbumArt(query)
-    .then((art) => {
-      if (art?.url) applyResolvedArtwork(videoId, art.url);
-    })
-    .catch(() => undefined);
-}
-
 function prefetchUpcomingArtwork(queue: readonly QueueEntry[], index: number) {
   if (index < 0) return;
-  const upcoming = queue.slice(index + 1, index + 3).map((e) => ({
-    videoId: e.track.videoId,
-    title: e.track.title,
-    artist: artistNames(e.track),
-    album: e.track.album?.name ?? null,
-    albumId: e.track.album?.id ?? null,
-    youtubeUrl: bestTrackArtwork(e.track.thumbnail),
-  }));
-  if (upcoming.length) {
-    prefetchAlbumArt(upcoming);
-    for (const q of upcoming) {
-      if (q.youtubeUrl) prefetchAlbumPalette(q.youtubeUrl);
+  for (const entry of queue.slice(index + 1, index + 3)) {
+    const url = bestTrackArtwork(entry.track.thumbnail);
+    if (url) {
+      preloadArtworkUrl(url);
+      prefetchAlbumPalette(url);
     }
   }
 }
 
 function applyTrack(track: LoadedTrack, from?: Track) {
-  const youtubeArt = bestTrackArtwork(from?.thumbnail, track.thumbnails);
+  // Always preserve the song's exact original artwork identity (never replace from external searches).
+  const artworkUrl = bestTrackArtwork(from?.thumbnail, track.thumbnails);
   const title = from?.title || track.title;
   const artist = (from && artistNames(from)) || track.author.replace(/ - Topic$/, '');
   const album = from?.album?.name ?? null;
-  const albumId = from?.album?.id ?? null;
-  const cached = title.trim() && artist.trim()
-    ? getCachedAlbumArt({ videoId: track.videoId, title, artist, album, albumId })
-    : null;
-  const artworkUrl = cached?.url ?? youtubeArt;
-  if (artworkUrl) preloadArtworkUrl(artworkUrl);
+  if (artworkUrl) {
+    preloadArtworkUrl(artworkUrl);
+    prefetchAlbumPalette(artworkUrl);
+  }
 
   const nowPlaying: NowPlaying = {
     videoId: track.videoId,
@@ -1160,7 +1174,6 @@ function applyTrack(track: LoadedTrack, from?: Track) {
     return { nowPlaying, error: null };
   });
   updateMediaSession(nowPlaying);
-  if (!cached) resolveOfficialArtwork(track.videoId, title, artist, album, albumId, youtubeArt);
   const activeEntry = usePlayer.getState().queue[usePlayer.getState().index];
   followVideo({
     videoId: nowPlaying.videoId,
@@ -1190,6 +1203,47 @@ function followVideo(meta: {
 usePlayer.subscribe((state, previous) => {
   if (state.nowPlaying?.videoId !== previous.nowPlaying?.videoId) {
     resetVideoForTrack();
+    applyVolumes();
+  }
+});
+
+// Keep volume/mute and OS MediaSession synchronized whenever playback ownership switches between Audio and Video Song mode.
+let videoElementBound = false;
+function ensureVideoElementBound() {
+  if (videoElementBound || typeof document === 'undefined') return;
+  videoElementBound = true;
+  const video = getVideoElement();
+  video.addEventListener('playing', () => {
+    if (!isVideoAudioActive()) return;
+    usePlayer.setState({ status: 'playing' });
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+  });
+  video.addEventListener('pause', () => {
+    if (!isVideoAudioActive() || video.ended) return;
+    usePlayer.setState({ status: 'paused' });
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+  });
+  video.addEventListener('waiting', () => {
+    if (!isVideoAudioActive()) return;
+    usePlayer.setState({ status: 'buffering' });
+  });
+  video.addEventListener('ended', () => {
+    if (!isVideoAudioActive()) return;
+    endedListeners.forEach((listener) => listener());
+    void advance(true).then(intent);
+  });
+  for (const event of ['durationchange', 'ratechange', 'seeked'] as const) {
+    video.addEventListener(event, () => {
+      if (isVideoAudioActive()) updatePositionState();
+    });
+  }
+}
+
+useVideo.subscribe((state, previous) => {
+  if (state.videoOwnsPlayback !== previous.videoOwnsPlayback) {
+    if (state.videoOwnsPlayback) ensureVideoElementBound();
+    applyVolumes();
+    updatePositionState();
   }
 });
 
@@ -1205,7 +1259,7 @@ function bindElement(deck: Deck, n: number) {
   const element = deck.audio;
   const inFront = () => active === n;
   const set = (status: PlayerStatus) => {
-    if (!inFront() || holding) return;
+    if (!inFront() || holding || isVideoAudioActive()) return;
     if (usePlayer.getState().status === 'error' && status !== 'playing') return;
     usePlayer.setState({ status });
   };
@@ -1215,7 +1269,7 @@ function bindElement(deck: Deck, n: number) {
   });
   element.addEventListener('waiting', () => set('buffering'));
   element.addEventListener('ended', () => {
-    if (!inFront() || holding) return;
+    if (!inFront() || holding || isVideoAudioActive()) return;
     endedListeners.forEach((listener) => listener());
     // The track ran out before the crossfade's next one could start: give up
     // on the fade and play the next track here. Waiting on it was silence for
@@ -1276,26 +1330,27 @@ function updateMediaSession(track: NowPlaying | null) {
   const player = () => usePlayer.getState();
   // Through the store, so a party hears about them like any other press.
   // A loop mix holds the elements paused while it plays: that's playing, for the keys.
-  const sounding = () => graph?.dj.loopMixing || getAudio()?.paused === false;
+  const activeMedia = () => (isVideoAudioActive() ? getVideoElement() : getAudio());
+  const sounding = () => graph?.dj.loopMixing || activeMedia()?.paused === false;
   handle('play', () => !sounding() && player().togglePlay());
   handle('pause', () => sounding() && player().togglePlay());
   handle('seekto', (details) => {
     if (details.seekTime !== undefined) player().seek(details.seekTime);
   });
-  handle('seekbackward', (details) => player().seek((getAudio()?.currentTime ?? 0) - (details.seekOffset ?? 10)));
-  handle('seekforward', (details) => player().seek((getAudio()?.currentTime ?? 0) + (details.seekOffset ?? 10)));
+  handle('seekbackward', (details) => player().seek((activeMedia()?.currentTime ?? 0) - (details.seekOffset ?? 10)));
+  handle('seekforward', (details) => player().seek((activeMedia()?.currentTime ?? 0) + (details.seekOffset ?? 10)));
   handle('previoustrack', () => player().previous());
   handle('nexttrack', () => player().next());
 }
 
 function updatePositionState() {
-  const audio = getAudio();
-  if (!audio || !('mediaSession' in navigator) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const media = isVideoAudioActive() ? getVideoElement() : getAudio();
+  if (!media || !('mediaSession' in navigator) || !Number.isFinite(media.duration) || media.duration <= 0) return;
   try {
     navigator.mediaSession.setPositionState({
-      duration: audio.duration,
-      playbackRate: audio.playbackRate,
-      position: Math.min(audio.currentTime, audio.duration),
+      duration: media.duration,
+      playbackRate: media.playbackRate,
+      position: Math.min(media.currentTime, media.duration),
     });
   } catch {
     // Position past duration during a seek; the next event corrects it.
