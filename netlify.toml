@@ -3,6 +3,9 @@
   command = "pnpm --filter @hellomusic/app build"
   publish = "app/dist"
 
+[functions]
+  directory = "netlify/functions"
+
 [build.environment]
   NODE_VERSION = "22"
 

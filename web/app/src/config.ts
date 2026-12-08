@@ -34,4 +34,6 @@ export const config = {
   ).replace(/\/+$/, ''),
   /** How long "Remind Me Later" keeps an update quiet. */
   updateRemindHours: Math.max(1, Number(import.meta.env.VITE_UPDATE_REMIND_HOURS) || 24),
+  /** Optional Google OAuth 2.0 Web Client ID for extension-free Google Sign-In & YouTube playlists. */
+  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim(),
 } as const;
