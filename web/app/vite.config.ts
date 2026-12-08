@@ -61,7 +61,7 @@ function devExtensionId(): string {
 // (multi-service project), vercel.json routes /api/* and /ws/* to the backend
 // on the same origin, so VITE_PARTY_SERVER_URL is optional.
 function requirePartyServer(mode: string): void {
-  if (process.env.VERCEL) return;
+  if (process.env.VERCEL || process.env.NETLIFY) return;
   const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_');
   if (!env.VITE_PARTY_SERVER_URL?.trim()) {
     throw new Error('VITE_PARTY_SERVER_URL is not set (app/.env.local, or the deploy environment).');
