@@ -1,6 +1,7 @@
 import type { ArtistRef, MusicItem, Track } from '@/data/music/types';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { usePlayer } from '@/state/player';
+import { useRecentSearches } from '@/state/recentSearches';
 
 /** A shelf or search item as a queue track. */
 export function toTrack(item: Track | MusicItem, fallbackArtwork?: string | null): Track {
@@ -21,6 +22,9 @@ export function toTrack(item: Track | MusicItem, fallbackArtwork?: string | null
 /** One song on its own (Search, Home, a shelf): the queue is that song, then AutoPlay. */
 export function playTrack(item: Track | MusicItem, fallbackArtwork?: string | null, source?: QueueSource) {
   const track = toTrack(item, fallbackArtwork);
+  if (typeof window !== 'undefined' && window.location.pathname === '/search') {
+    useRecentSearches.getState().recordSong(track);
+  }
   usePlayer.getState().playTrack(track, source ?? { title: track.title, type: 'other' });
 }
 

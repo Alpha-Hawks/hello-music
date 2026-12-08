@@ -33,6 +33,16 @@
   inherits: true;
   initial-value: rgb(104 106 126);
 }
+@property --dab-ter {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(58 60 76);
+}
+@property --dab-hi {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(122 124 144);
+}
 @property --dab-shd {
   syntax: '<color>';
   inherits: true;
@@ -521,6 +531,8 @@
     --dab-dom 1.6s cubic-bezier(0.22, 1, 0.36, 1),
     --dab-sec 1.6s cubic-bezier(0.22, 1, 0.36, 1),
     --dab-acc 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-ter 1.6s cubic-bezier(0.22, 1, 0.36, 1),
+    --dab-hi 1.6s cubic-bezier(0.22, 1, 0.36, 1),
     --dab-shd 1.6s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 1.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -530,8 +542,32 @@
   transform-origin: center center;
 }
 
-.dab-root[data-paused='true'] .dab-layer {
+.dab-root[data-paused='true'] .dab-layer,
+.dab-root[data-renderer='webgl'] .dab-layer {
   animation-play-state: paused;
+}
+
+.dab-root[data-renderer='webgl'] .dab-css-stage {
+  visibility: hidden;
+}
+
+/* Whole-website single-color ambient glow: transparent base so light & dark themes stay legible. */
+.dab-root[data-variant='page'] {
+  background-color: transparent;
+}
+
+.dab-root[data-variant='page'] .dab-css-stage {
+  opacity: 0.24;
+}
+
+[data-theme='dark'] .dab-root[data-variant='page'] .dab-css-stage {
+  opacity: 0.38;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .dab-root[data-variant='page'] .dab-css-stage {
+    opacity: 0.38;
+  }
 }
 
 @keyframes dab-morph-1 {

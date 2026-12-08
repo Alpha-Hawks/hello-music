@@ -2,13 +2,17 @@ import { Search, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useSuggestions } from '@/data/music/queries';
-import type { MusicItem } from '@/data/music/types';
+import type { MusicItem, Track } from '@/data/music/types';
+import { useRecentSearches } from '@/state/recentSearches';
 import { Artwork } from './Artwork';
 import { hrefFor } from './links';
 import { playTrack, toTrack } from './play';
 import { TrackMenu } from './TrackMenu';
 
-type Option = { kind: 'query'; text: string; typed: string; rest: string } | { kind: 'item'; item: MusicItem };
+type Option =
+  | { kind: 'query'; text: string; typed: string; rest: string }
+  | { kind: 'item'; item: MusicItem }
+  | { kind: 'recent'; track: Track };
 
 /**
  * The centred search field and its suggestions (report §6): a pill field, and
@@ -23,6 +27,10 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
   const listId = useId();
   const navigate = useNavigate();
   const suggestions = useSuggestions(open ? value : '');
+  const recentSongs = useRecentSearches((s) => s.songs);
+  const recordSong = useRecentSearches((s) => s.recordSong);
+  const removeSong = useRecentSearches((s) => s.removeSong);
+  const clearRecent = useRecentSearches((s) => s.clear);
   // A suggestion's track menu takes focus when it opens (Menu focuses its
   // first item), which would otherwise read as the field blurring and close
   // the dropdown under the open menu. While a menu is open the blur close is
@@ -37,11 +45,14 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
 
   useEffect(() => setValue(initial), [initial]);
 
-  const options: Option[] = [
-    ...(suggestions.data?.queries ?? []).map((q) => ({ kind: 'query' as const, ...q })),
-    ...(suggestions.data?.items ?? []).map((item) => ({ kind: 'item' as const, item })),
-  ];
-  const showList = open && value.trim().length > 0 && options.length > 0;
+  const isEmpty = value.trim().length === 0;
+  const options: Option[] = isEmpty
+    ? recentSongs.slice(0, 6).map((track) => ({ kind: 'recent' as const, track }))
+    : [
+        ...(suggestions.data?.queries ?? []).map((q) => ({ kind: 'query' as const, ...q })),
+        ...(suggestions.data?.items ?? []).map((item) => ({ kind: 'item' as const, item })),
+      ];
+  const showList = open && options.length > 0;
 
   const pick = (option: Option | undefined) => {
     if (menuOpen.current) return;
@@ -52,9 +63,17 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
       setValue(option.text);
       return onSearch(option.text);
     }
+    if (option.kind === 'recent') {
+      recordSong(option.track);
+      playTrack(option.track);
+      return;
+    }
     const href = hrefFor(option.item);
     if (href) navigate(href);
-    else playTrack(option.item);
+    else {
+      recordSong(toTrack(option.item));
+      playTrack(option.item);
+    }
   };
 
   return (
@@ -115,13 +134,65 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
         )}
       </form>
       {showList && (
-        // The dropdown: 302px of glass, 3px under the field.
+        // The dropdown: glass sheet directly beneath the search bar.
         <ul
           id={listId}
-          className="absolute top-[calc(100%+3px)] left-0 z-(--z-contextual-menus) max-h-[min(700px,70vh)] w-[302px] overflow-y-auto rounded-[9px] border border-[#00000033] bg-thick-material py-1.5 shadow-[inset_0_0_0_1px_#ffffff33,0_8px_40px_#0000008c] [backdrop-filter:blur(60px)_saturate(2.2)]"
+          className="absolute top-[calc(100%+4px)] left-0 z-(--z-contextual-menus) max-h-[min(700px,70vh)] w-[min(100%,380px)] overflow-y-auto rounded-[10px] border border-[#00000033] bg-thick-material py-1.5 shadow-[inset_0_0_0_1px_#ffffff33,0_8px_40px_#0000008c] [backdrop-filter:blur(60px)_saturate(2.2)]"
           role="listbox"
         >
+          {isEmpty && (
+            <li className="flex items-center justify-between px-3 pt-1 pb-1.5" role="presentation">
+              <span className="type-subhead-emphasized text-secondary">Recently Searched</span>
+              <button
+                type="button"
+                className="type-callout-emphasized text-key hover:underline"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => clearRecent()}
+              >
+                Clear
+              </button>
+            </li>
+          )}
           {options.map((option, i) => {
+            if (option.kind === 'recent') {
+              const t = option.track;
+              const artists = t.artists.map((a) => a.name).join(', ');
+              return (
+                <li
+                  key={`r-${t.videoId}`}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  className={`${lockup} ${lockupMenuCols}`}
+                  data-active={i === active || undefined}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => pick(option)}
+                >
+                  <div className="w-[46px]">
+                    <Artwork src={t.thumbnail} displayWidth={46} radius="var(--radius-artwork-small)" />
+                  </div>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate type-body">{t.title}</span>
+                    <span className="mt-px truncate type-callout text-secondary group-data-active/option:text-white">
+                      {artists || 'Song'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="grid size-7 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/option:opacity-100 group-data-active/option:text-white focus-visible:opacity-100 hover:bg-quinary group-data-active/option:hover:bg-white/20"
+                    aria-label={`Remove ${t.title} from recent searches`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeSong(t.videoId);
+                    }}
+                  >
+                    <X size={14} strokeWidth={2.5} />
+                  </button>
+                </li>
+              );
+            }
             const item = option.kind === 'item' ? option.item : null;
             const playable = item !== null && (item.kind === 'song' || item.kind === 'video');
             return (

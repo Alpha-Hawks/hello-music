@@ -1,7 +1,9 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { rgbCss, useAlbumPalette } from '@/lib/albumPalette';
+import { artworkAtPixels } from '@/lib/artwork';
+import { FluidColorCanvas } from './FluidColorCanvas';
 
-export type DynamicAlbumBackgroundVariant = 'fullscreen' | 'panel' | 'pill';
+export type DynamicAlbumBackgroundVariant = 'fullscreen' | 'panel' | 'pill' | 'page';
 
 export interface DynamicAlbumBackgroundProps {
   artworkUrl: string | null | undefined;
@@ -15,7 +17,27 @@ const VARIANT_CONFIG: Record<DynamicAlbumBackgroundVariant, { filter: string; op
   fullscreen: { filter: 'blur(52px) saturate(1.22) brightness(1.08)', opacity: 1, vignette: 0.28 },
   panel: { filter: 'blur(28px) saturate(1.18) brightness(1.05)', opacity: 0.62, vignette: 0.24 },
   pill: { filter: 'blur(20px) saturate(1.18) brightness(1.04)', opacity: 0.52, vignette: 0.18 },
+  page: { filter: 'blur(72px) saturate(1.25)', opacity: 1, vignette: 0 },
 };
+
+/** Single-color flowing atmospheric layers for whole-website playback ambience (uses only --dab-dom). */
+const PAGE_LAYER_STYLES: CSSProperties[] = [
+  {
+    background:
+      'radial-gradient(ellipse 68% 60% at 22% 24%, var(--dab-dom) 0%, color-mix(in srgb, var(--dab-dom) 48%, transparent) 46%, transparent 76%)',
+    animation: 'dab-morph-1 22s ease-in-out infinite',
+  },
+  {
+    background:
+      'radial-gradient(ellipse 72% 64% at 78% 72%, var(--dab-dom) 0%, color-mix(in srgb, var(--dab-dom) 42%, transparent) 48%, transparent 78%)',
+    animation: 'dab-morph-2 28s ease-in-out infinite',
+  },
+  {
+    background:
+      'radial-gradient(ellipse 60% 54% at 54% 46%, color-mix(in srgb, var(--dab-dom) 82%, transparent) 0%, color-mix(in srgb, var(--dab-dom) 28%, transparent) 48%, transparent 74%)',
+    animation: 'dab-morph-5 25s ease-in-out infinite',
+  },
+];
 
 const LAYER_STYLES: CSSProperties[] = [
   // Layer 1: Primary dominant atmospheric cloud sweeping and morphing across left & center
@@ -37,10 +59,10 @@ const LAYER_STYLES: CSSProperties[] = [
     animation: 'dab-morph-3 14s ease-in-out infinite',
     mixBlendMode: 'screen',
   },
-  // Layer 4: Flowing color wave blending dominant, accent and secondary organically
+  // Layer 4: Flowing multi-color wave blending tertiary, accent and dominant organically
   {
     background:
-      'radial-gradient(ellipse 70% 52% at 50% 45%, color-mix(in srgb, var(--dab-acc) 72%, var(--dab-dom)) 0%, var(--dab-dom) 38%, transparent 74%)',
+      'radial-gradient(ellipse 70% 52% at 50% 45%, color-mix(in srgb, var(--dab-hi) 68%, var(--dab-ter)) 0%, var(--dab-ter) 38%, transparent 74%)',
     animation: 'dab-morph-4 19s ease-in-out infinite',
     mixBlendMode: 'screen',
   },
@@ -58,9 +80,12 @@ const LAYER_STYLES: CSSProperties[] = [
 ];
 
 /**
- * Dynamic animated album-art background with vibrant, organically morphing color clouds.
- * Extracts dominant, secondary, and accent colors from the playing album artwork and
- * smoothly crossfades palettes over 1.6s without restarting continuous layer animations.
+ * Dynamic animated album-art background with 4K GPU WebGL fluid color mixing
+ * (fullscreen) and smooth CSS fallback layers (panels / non-WebGL).
+ *
+ * Extracts dominant, secondary, accent, tertiary, bright, and deep color regions
+ * from the playing album artwork and smoothly transitions palettes on song change
+ * with zero flashing and automatic pause when hidden or playing fullscreen video.
  */
 export function DynamicAlbumBackground({
   artworkUrl,
@@ -71,12 +96,29 @@ export function DynamicAlbumBackground({
 }: DynamicAlbumBackgroundProps) {
   const palette = useAlbumPalette(artworkUrl, fallbackArtworkUrl);
   const { filter, opacity, vignette } = VARIANT_CONFIG[variant];
+  const [webglActive, setWebglActive] = useState(false);
+  const [tabHidden, setTabHidden] = useState(() => (typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => setTabHidden(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  const effectivePaused = paused || tabHidden;
+  const useWebgl = variant === 'fullscreen';
+  const isPage = variant === 'page';
+  const layers = isPage ? PAGE_LAYER_STYLES : LAYER_STYLES;
+  const veilUrl = useWebgl && (artworkUrl || fallbackArtworkUrl) ? artworkAtPixels((artworkUrl || fallbackArtworkUrl)!, 120) : null;
 
   const rootStyle = {
     '--dab-base': rgbCss(palette.base),
     '--dab-dom': rgbCss(palette.dominant),
     '--dab-sec': rgbCss(palette.secondary),
     '--dab-acc': rgbCss(palette.accent),
+    '--dab-ter': rgbCss(palette.tertiary),
+    '--dab-hi': rgbCss(palette.highlight),
     '--dab-shd': rgbCss(palette.shadow),
   } as CSSProperties;
 
@@ -86,32 +128,51 @@ export function DynamicAlbumBackground({
       style={rootStyle}
       aria-hidden="true"
       data-variant={variant}
+      data-renderer={useWebgl && webglActive ? 'webgl' : 'css'}
       data-monochrome={palette.monochrome || undefined}
-      data-paused={paused || undefined}
+      data-paused={effectivePaused || undefined}
     >
-      {/* Overscaled blurred gradient stage so wide morphing sweeps never expose viewport edges */}
+      {/* 4K GPU-accelerated liquid color shader (active in fullscreen when WebGL is available) */}
+      {useWebgl && <FluidColorCanvas palette={palette} paused={effectivePaused} onActiveChange={setWebglActive} />}
+
+      {/* CSS multi-layer gradient stage (single-color atmospheric flow for 'page', fallback for 'fullscreen') */}
       <div
-        className="absolute inset-0 scale-122"
+        className="dab-css-stage absolute inset-0 scale-122"
         style={{
           filter,
-          opacity,
+          ...(isPage ? undefined : { opacity: useWebgl && webglActive ? 0 : opacity }),
         }}
       >
-        {LAYER_STYLES.map((style, idx) => (
+        {layers.map((style, idx) => (
           <div key={idx} className="dab-layer absolute -inset-1/3" style={style} />
         ))}
       </div>
 
-      {/* Balanced edge vignette + soft lower legibility scrim so white controls & titles stay crisp */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background: `radial-gradient(ellipse 88% 88% at 50% 46%, transparent 38%, rgb(0 0 0 / ${vignette}) 100%), linear-gradient(to top, rgb(0 0 0 / 0.24) 0%, transparent 45%)`,
-        }}
-      />
+      {/* Softly blurred original artwork veil infuses genuine cover textures into the flowing colors */}
+      {veilUrl && (
+        <img
+          key={veilUrl}
+          src={veilUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          decoding="async"
+          className="dab-veil absolute inset-0 size-full scale-125 object-cover opacity-0 mix-blend-soft-light blur-[56px] saturate-130 transition-opacity duration-1000 ease-out data-loaded:opacity-22"
+          onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+        />
+      )}
 
-      {/* Subtle film grain eliminates dark gradient banding */}
-      <div className="bg-grain absolute inset-0 opacity-4" />
+      {/* Balanced edge vignette + soft lower legibility scrim so white controls & titles stay crisp */}
+      {vignette > 0 && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `radial-gradient(ellipse 88% 88% at 50% 46%, transparent 38%, rgb(0 0 0 / ${vignette}) 100%), linear-gradient(to top, rgb(0 0 0 / 0.24) 0%, transparent 45%)`,
+          }}
+        />
+      )}
+
+      {/* Subtle film grain eliminates dark gradient banding in CSS fallback mode */}
+      {!isPage && !(useWebgl && webglActive) && <div className="bg-grain absolute inset-0 opacity-4" />}
     </div>
   );
 }

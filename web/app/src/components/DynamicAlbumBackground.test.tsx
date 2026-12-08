@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAlbumPaletteCache, DEFAULT_PALETTE, extractPaletteFromPixels, rgbCss } from '@/lib/albumPalette';
 import { DynamicAlbumBackground } from './DynamicAlbumBackground';
+import { computeFluidResolution } from './FluidColorCanvas';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -146,5 +147,43 @@ describe('DynamicAlbumBackground', () => {
 
     const el = container.querySelector('.dab-root') as HTMLElement;
     expect(el.style.getPropertyValue('--dab-dom')).toBe(rgbCss(BLUE_PALETTE.dominant));
+    expect(el.style.getPropertyValue('--dab-ter')).toBe(rgbCss(BLUE_PALETTE.tertiary));
+    expect(el.style.getPropertyValue('--dab-hi')).toBe(rgbCss(BLUE_PALETTE.highlight));
+    expect(el.querySelector('.dab-veil')).not.toBeNull();
+  });
+
+  it('scales WebGL fluid buffer up to 4K (3840x2160) on desktop and caps on low-power mobile', () => {
+    expect(computeFluidResolution(1920, 1080, 2, false)).toEqual({ width: 3840, height: 2160 });
+    expect(computeFluidResolution(2560, 1440, 2, false)).toEqual({ width: 3840, height: 2160 });
+    expect(computeFluidResolution(390, 844, 3, true)).toEqual({ width: 333, height: 720 });
+  });
+
+  it('renders the whole-website single-color page variant using only the dominant artwork color and respects paused state', async () => {
+    await act(async () => {
+      root.render(<DynamicAlbumBackground artworkUrl="https://cdn.example/red.jpg" variant="page" paused={false} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const el = container.querySelector('.dab-root') as HTMLElement;
+    expect(el.getAttribute('data-variant')).toBe('page');
+    expect(el.getAttribute('data-paused')).toBeNull();
+    expect(el.style.getPropertyValue('--dab-dom')).toBe(rgbCss(RED_PALETTE.dominant));
+    const layers = el.querySelectorAll('.dab-layer');
+    expect(layers.length).toBe(3);
+    expect(el.querySelector('.dab-canvas')).toBeNull();
+    expect(el.querySelector('.dab-veil')).toBeNull();
+    for (const layer of layers) {
+      const cssText = layer.getAttribute('style') ?? '';
+      expect(cssText).toContain('dab-morph');
+      expect(cssText).not.toContain('--dab-sec');
+      expect(cssText).not.toContain('--dab-acc');
+    }
+
+    await act(async () => {
+      root.render(<DynamicAlbumBackground artworkUrl="https://cdn.example/red.jpg" variant="page" paused={true} />);
+    });
+    expect(el.getAttribute('data-paused')).toBe('true');
   });
 });

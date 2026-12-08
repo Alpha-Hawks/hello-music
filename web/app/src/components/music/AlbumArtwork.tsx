@@ -1,73 +1,47 @@
 import { useEffect, useRef, useState } from 'react';
-import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
-
-/**
- * Decoded covers kept alive, newest last: returning to a recent track paints
- * immediately without re-decoding a full-resolution cover.
- */
-const DECODED_LIMIT = 16;
-const decoded = new Map<string, HTMLImageElement>();
-
-function decodeCandidate(url: string): Promise<HTMLImageElement> {
-  const kept = decoded.get(url);
-  if (kept) {
-    decoded.delete(url);
-    decoded.set(url, kept);
-    return Promise.resolve(kept);
-  }
-  const image = new Image();
-  image.decoding = 'async';
-  image.referrerPolicy = 'no-referrer';
-  image.src = url;
-  return image.decode().then(() => {
-    if (isYtPlaceholder(url, image)) {
-      throw new Error('YouTube 120x90 placeholder');
-    }
-    decoded.set(url, image);
-    while (decoded.size > DECODED_LIMIT) decoded.delete(decoded.keys().next().value!);
-    return image;
-  });
-}
-
-async function decodeBest(candidates: string[]): Promise<{ image: HTMLImageElement; url: string } | null> {
-  for (const url of candidates) {
-    try {
-      const image = await decodeCandidate(url);
-      return { image, url };
-    } catch {
-      // Advance to the next authentic resolution fallback for the same image
-    }
-  }
-  return null;
-}
+import { artworkCandidates, previewArtwork } from '@/lib/artwork';
+import { decodeArtworkCandidate, decodeBestArtwork, getDecodedArtwork } from '@/lib/artworkCache';
+import { cachedLetterboxCrop, cropTransformStyle, measureLetterboxCrop, type LetterboxCrop } from '@/lib/artworkCrop';
 
 interface Layer {
   id: number;
   videoId: string;
   url: string;
   size: number;
+  isPreview: boolean;
+  crop: LetterboxCrop | null;
   shown: boolean;
 }
 
 const FADE_MS = 320;
 
+function computeEffectiveAspect(image: { naturalWidth: number; naturalHeight: number }, crop: LetterboxCrop | null): number {
+  if (crop) return crop.contentAspect;
+  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+    return image.naturalWidth / image.naturalHeight;
+  }
+  return 1;
+}
+
 /**
  * Full-resolution cover synchronized strictly to the playing track's canonical
- * `artworkUrl` (never swaps to an independently searched different album cover).
- *
- * - Decodes off-screen before revealing so artwork never flashes half-loaded.
- * - Immediately fades out prior track artwork on song skip so stale covers never linger.
- * - Steps cleanly down authentic same-image fallbacks (`=s0` -> `1200px` -> raw;
- *   `maxresdefault.jpg` -> `sddefault.jpg` -> `hqdefault.jpg`) rejecting YouTube's
- *   120x90 missing-HD placeholder automatically.
+ * `artworkUrl`:
+ * - Immediately paints a fast preview (or cached decoded master) so there are no blank waits.
+ * - Upgrades smoothly to the genuine 4K/master original without flashing or restarting motion.
+ * - Strips baked-in black letterbox bars from YouTube/Google thumbnails while preserving
+ *   full-bleed edge-to-edge display and natural aspect ratio for non-square posters.
  */
 export function AlbumArtwork({
   videoId,
   artworkUrl,
+  containerAspect = 1,
+  onAspectChange,
   className = '',
 }: {
   videoId: string;
   artworkUrl: string | null;
+  containerAspect?: number;
+  onAspectChange?: (aspect: number) => void;
   className?: string;
 }) {
   const [layers, setLayers] = useState<Layer[]>([]);
@@ -76,6 +50,8 @@ export function AlbumArtwork({
   current.current = { videoId, artworkUrl };
   const shownRef = useRef(layers);
   shownRef.current = layers;
+  const aspectCb = useRef(onAspectChange);
+  aspectCb.current = onAspectChange;
 
   // Immediately clear stale covers whenever the active song changes.
   useEffect(() => {
@@ -86,18 +62,59 @@ export function AlbumArtwork({
     const candidates = artworkCandidates(artworkUrl);
     if (!candidates.length) {
       setLayers((all) => all.map((l) => ({ ...l, shown: false })));
+      aspectCb.current?.(1);
       return;
     }
 
     let cancelled = false;
-    void decodeBest(candidates).then((result) => {
-      if (!result || cancelled) return;
-      if (current.current.videoId !== videoId || current.current.artworkUrl !== artworkUrl) return;
-      if (shownRef.current.some((l) => l.shown && l.url === result.url && l.videoId === videoId)) return;
+    const isCurrent = () => !cancelled && current.current.videoId === videoId && current.current.artworkUrl === artworkUrl;
+
+    const pushLayer = async (url: string, image: HTMLImageElement, isPreview: boolean) => {
+      if (!isCurrent()) return;
+      const crop = await measureLetterboxCrop(url, image).catch(() => null);
+      if (!isCurrent()) return;
+      if (shownRef.current.some((l) => l.shown && l.url === url && l.videoId === videoId)) return;
 
       const id = ++next.current;
-      setLayers((all) => [...all, { id, videoId, url: result.url, size: result.image.naturalWidth, shown: true }]);
-      setTimeout(() => setLayers((all) => all.filter((l) => l.id >= id || l.videoId !== videoId)), FADE_MS + 50);
+      const effectiveAspect = computeEffectiveAspect(image, crop);
+      aspectCb.current?.(effectiveAspect);
+
+      setLayers((all) => [
+        ...all,
+        { id, videoId, url, size: image.naturalWidth, isPreview, crop, shown: true },
+      ]);
+
+      // Remove older layers only after the new layer finishes crossfading in, preventing flashes.
+      setTimeout(() => {
+        setLayers((all) => all.filter((l) => l.id >= id || l.videoId !== videoId));
+      }, FADE_MS + 60);
+    };
+
+    // Fast path: if the highest-res candidate is already decoded in memory, paint it at once.
+    const cachedFull = candidates.map((c) => ({ url: c, img: getDecodedArtwork(c) })).find((x) => x.img !== null);
+    if (cachedFull?.img) {
+      void pushLayer(cachedFull.url, cachedFull.img, false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Progressive preview: display a fast low-res preview immediately while full-res loads.
+    const preview = previewArtwork(artworkUrl);
+    if (preview && !candidates.includes(preview)) {
+      void decodeArtworkCandidate(preview)
+        .then((img) => {
+          if (!isCurrent()) return;
+          // Do not overwrite if the full-resolution master already arrived first.
+          if (shownRef.current.some((l) => l.shown && l.videoId === videoId && !l.isPreview)) return;
+          return pushLayer(preview, img, true);
+        })
+        .catch(() => undefined);
+    }
+
+    void decodeBestArtwork(candidates).then((result) => {
+      if (!result || !isCurrent()) return;
+      return pushLayer(result.url, result.image, false);
     });
 
     return () => {
@@ -108,7 +125,7 @@ export function AlbumArtwork({
   // Remove faded-out previous track layers after transition finishes.
   useEffect(() => {
     if (!layers.some((l) => !l.shown)) return;
-    const timer = setTimeout(() => setLayers((all) => all.filter((l) => l.shown)), FADE_MS + 50);
+    const timer = setTimeout(() => setLayers((all) => all.filter((l) => l.shown)), FADE_MS + 60);
     return () => clearTimeout(timer);
   }, [layers]);
 
@@ -120,19 +137,25 @@ export function AlbumArtwork({
       data-art-size={top?.size}
       aria-busy={!top || undefined}
     >
-      {layers.map((layer) => (
-        <img
-          key={layer.id}
-          src={layer.url}
-          alt=""
-          draggable={false}
-          referrerPolicy="no-referrer"
-          decoding="async"
-          className="absolute inset-0 size-full object-cover opacity-0 transition-opacity ease-out [backface-visibility:hidden] [image-rendering:auto] data-shown:opacity-100"
-          style={{ transitionDuration: `${FADE_MS}ms` }}
-          data-shown={(layer.shown && layer.videoId === videoId) || undefined}
-        />
-      ))}
+      {layers.map((layer) => {
+        const crop = layer.crop ?? cachedLetterboxCrop(layer.url);
+        return (
+          <img
+            key={layer.id}
+            src={layer.url}
+            alt=""
+            draggable={false}
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="absolute inset-0 size-full object-cover opacity-0 transition-opacity ease-out [backface-visibility:hidden] [image-rendering:auto] data-shown:opacity-100"
+            style={{
+              transitionDuration: `${FADE_MS}ms`,
+              ...cropTransformStyle(crop, containerAspect),
+            }}
+            data-shown={(layer.shown && layer.videoId === videoId) || undefined}
+          />
+        );
+      })}
     </div>
   );
 }

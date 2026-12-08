@@ -101,3 +101,46 @@ export function VolumeControl({ open, onOpen, className, iconSize = 20 }: Volume
     </span>
   );
 }
+
+const inlineSlider = [
+  'block h-5 w-full cursor-pointer appearance-none bg-transparent',
+  '[&::-webkit-slider-runnable-track]:h-[4px] [&::-webkit-slider-runnable-track]:rounded-[999px] [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))] [&::-webkit-slider-runnable-track]:transition-[height] [&::-webkit-slider-runnable-track]:duration-120 hover:[&::-webkit-slider-runnable-track]:h-[6px]',
+  '[&::-moz-range-track]:h-[4px] [&::-moz-range-track]:rounded-[999px] [&::-moz-range-track]:bg-[linear-gradient(to_right,var(--systemPrimary)_var(--fill),var(--systemQuaternary)_var(--fill))]',
+  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.45)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:duration-120 hover:[&::-webkit-slider-thumb]:scale-115',
+  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_1px_4px_rgb(0_0_0/0.45)]',
+].join(' ');
+
+/** Full-width inline volume bar positioned beneath the transport controls in the full-screen player. */
+export function InlineVolumeBar({ className = '' }: { className?: string }) {
+  const volume = usePlayer((s) => s.volume);
+  const muted = usePlayer((s) => s.muted);
+  const setVolume = usePlayer((s) => s.setVolume);
+  const toggleMute = usePlayer((s) => s.toggleMute);
+  const level = muted ? 0 : volume;
+  const wheelRef = useVolumeWheel(() => undefined);
+
+  return (
+    <span ref={wheelRef} className={`flex w-full items-center gap-3 ${className}`} data-inline-volume>
+      <button
+        type="button"
+        className="grid size-7 shrink-0 place-items-center rounded-full text-secondary transition-colors hover:bg-quinary hover:text-primary"
+        aria-label={muted ? 'Unmute' : 'Mute'}
+        aria-pressed={muted}
+        onClick={toggleMute}
+      >
+        <VolumeIcon level={level} size={18} />
+      </button>
+      <input
+        className={inlineSlider}
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={level}
+        aria-label="Volume"
+        style={{ '--fill': `${level * 100}%` } as React.CSSProperties}
+        onChange={(e) => setVolume(Number(e.currentTarget.value))}
+      />
+    </span>
+  );
+}

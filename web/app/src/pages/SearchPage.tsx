@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { Artwork } from '@/components/music/Artwork';
@@ -12,6 +13,7 @@ import { useCategories, useSearch, useYouTubeReady } from '@/data/music/queries'
 import type { MusicItem, SearchResults, Shelf } from '@/data/music/types';
 import { SkeletonBlock, SkeletonLine } from '@/components/Skeleton';
 import { ShelfSkeleton } from '@/skeletons/ShelfSkeleton';
+import { useRecentSearches } from '@/state/recentSearches';
 
 const KIND_LABEL: Record<MusicItem['kind'], string> = {
   song: 'Song',
@@ -133,19 +135,73 @@ function Results({ query }: { query: string }) {
   );
 }
 
+function RecentlySearchedSection() {
+  const songs = useRecentSearches((s) => s.songs);
+  const removeSong = useRecentSearches((s) => s.removeSong);
+  const clear = useRecentSearches((s) => s.clear);
+
+  if (!songs.length) return null;
+
+  return (
+    <section className="mx-(--body-gutter) mt-3 mb-6" aria-label="Recently Searched" data-recent-searches>
+      <div className="mb-3 flex items-baseline justify-between">
+        <h2 className="type-title-2-emphasized">Recently Searched</h2>
+        <button type="button" className="type-callout-emphasized text-key hover:underline" onClick={clear}>
+          Clear
+        </button>
+      </div>
+      <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-[607px]:grid-cols-[minmax(0,1fr)]">
+        {songs.map((track) => {
+          const artists = track.artists.map((a) => a.name).join(', ');
+          return (
+            <div key={track.videoId} className="group/recent relative rounded-[10px] bg-quinary transition-colors hover:bg-quaternary">
+              <button
+                type="button"
+                className="grid w-full grid-cols-[52px_minmax(0,1fr)] items-center gap-x-3 p-2.5 pr-9 text-left"
+                onClick={() => playTrack(track)}
+              >
+                <div className="w-[52px]">
+                  <Artwork src={track.thumbnail} displayWidth={52} radius="var(--radius-artwork-small)" />
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="truncate type-body-emphasized text-primary">{track.title}</span>
+                  <span className="truncate type-callout text-secondary">{artists || 'Song'}</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-secondary opacity-0 transition-opacity duration-100 ease-in group-hover/recent:opacity-100 focus-visible:opacity-100 hover:bg-quinary hover:text-primary"
+                aria-label={`Remove ${track.title} from recently searched`}
+                onClick={() => removeSong(track.videoId)}
+              >
+                <X size={14} strokeWidth={2.5} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function Landing() {
   const categories = useCategories();
-  if (categories.isError) return <LoadError error={categories.error} onRetry={() => void categories.refetch()} />;
-  if (!categories.data) {
-    return (
-      <div className="mx-(--body-gutter) mt-[46px] mb-8 grid grid-cols-4 gap-5" aria-busy="true">
-        {Array.from({ length: 12 }, (_, i) => (
-          <SkeletonBlock key={i} aspectRatio="16 / 9" radius="var(--radius-artwork-large)" />
-        ))}
-      </div>
-    );
-  }
-  return <CategoryTiles groups={categories.data.map((g) => ({ ...g, title: g.title || 'Browse Categories' }))} />;
+  return (
+    <>
+      <RecentlySearchedSection />
+      {categories.isError ? (
+        <LoadError error={categories.error} onRetry={() => void categories.refetch()} />
+      ) : !categories.data ? (
+        <div className="mx-(--body-gutter) mt-[46px] mb-8 grid grid-cols-4 gap-5" aria-busy="true">
+          {Array.from({ length: 12 }, (_, i) => (
+            <SkeletonBlock key={i} aspectRatio="16 / 9" radius="var(--radius-artwork-large)" />
+          ))}
+        </div>
+      ) : (
+        <CategoryTiles groups={categories.data.map((g) => ({ ...g, title: g.title || 'Browse Categories' }))} />
+      )}
+    </>
+  );
 }
 
 /** Search (report §6): a sticky bar with the field, then categories or grouped results. */

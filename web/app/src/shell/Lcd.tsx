@@ -7,7 +7,10 @@ import { VideoSurface } from '@/components/music/VideoSurface';
 import { albumHref, artistHref } from '@/components/music/links';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { artistCredits, creditSegments } from '@/lib/artistCredits';
+import { invalidateAlbumArt } from '@/data/artwork/albumArt';
 import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
+import { invalidateDecodedArtwork } from '@/lib/artworkCache';
+import { cachedLetterboxCrop, cropTransformStyle, measureLetterboxCrop, type LetterboxCrop } from '@/lib/artworkCrop';
 import type { Track } from '@/data/music/types';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
@@ -109,10 +112,14 @@ export function Lcd() {
   const video = useHasVideo(nowPlaying?.videoId);
   const artCandidates = useMemo(() => artworkCandidates(nowPlaying?.artworkUrl, 68), [nowPlaying?.artworkUrl]);
   const [artIndex, setArtIndex] = useState(0);
+  const [artLoaded, setArtLoaded] = useState(false);
+  const thumbUrl = artCandidates[artIndex] ?? null;
+  const [crop, setCrop] = useState<LetterboxCrop | null>(() => cachedLetterboxCrop(thumbUrl));
   useEffect(() => {
     setArtIndex(0);
-  }, [nowPlaying?.videoId, nowPlaying?.artworkUrl]);
-  const thumbUrl = artCandidates[artIndex] ?? null;
+    setArtLoaded(false);
+    setCrop(cachedLetterboxCrop(artCandidates[0]));
+  }, [nowPlaying?.videoId, nowPlaying?.artworkUrl, artCandidates]);
 
   if (!nowPlaying) {
     return (
@@ -131,7 +138,7 @@ export function Lcd() {
       {/* As Apple's: the artwork opens the full-screen player, with an expand glyph on hover. */}
       <button
         // A music video plays here in small, at 16:9.
-        className={`group/art relative block h-[34px] overflow-hidden rounded-[6px] bg-joe p-0 transition-[filter,opacity] ${video ? 'w-[60px] bg-black' : 'w-[34px]'}`}
+        className={`group/art relative block h-[34px] overflow-hidden rounded-[6px] p-0 transition-[filter,opacity] ${video ? 'w-[60px] bg-black' : artLoaded ? 'w-[34px]' : 'w-[34px] bg-quinary/40'}`}
         aria-label="Open full screen player"
         onClick={() => openFullScreen(true)}
       >
@@ -139,19 +146,38 @@ export function Lcd() {
           <img
             key={`${videoId}-${thumbUrl}`}
             src={thumbUrl}
+            width={34}
+            height={34}
             alt=""
             referrerPolicy="no-referrer"
             decoding="async"
             className="size-full object-cover opacity-0 transition-opacity duration-200 ease-in data-loaded:opacity-100"
+            style={cropTransformStyle(crop, 1)}
+            data-loaded={artLoaded || undefined}
             onLoad={(e) => {
-              if (isYtPlaceholder(thumbUrl, e.currentTarget) && artIndex + 1 < artCandidates.length) {
-                setArtIndex((i) => i + 1);
+              if (isYtPlaceholder(thumbUrl, e.currentTarget)) {
+                if (artIndex + 1 < artCandidates.length) {
+                  setArtLoaded(false);
+                  setCrop(cachedLetterboxCrop(artCandidates[artIndex + 1]));
+                  setArtIndex((i) => i + 1);
+                }
                 return;
               }
-              e.currentTarget.setAttribute('data-loaded', '');
+              setArtLoaded(true);
+              void measureLetterboxCrop(thumbUrl, e.currentTarget)
+                .then((detected) => {
+                  if (detected) setCrop(detected);
+                })
+                .catch(() => undefined);
             }}
             onError={() => {
-              if (artIndex + 1 < artCandidates.length) setArtIndex((i) => i + 1);
+              invalidateDecodedArtwork(thumbUrl);
+              invalidateAlbumArt(thumbUrl);
+              if (artIndex + 1 < artCandidates.length) {
+                setArtLoaded(false);
+                setCrop(cachedLetterboxCrop(artCandidates[artIndex + 1]));
+                setArtIndex((i) => i + 1);
+              }
             }}
           />
         )}

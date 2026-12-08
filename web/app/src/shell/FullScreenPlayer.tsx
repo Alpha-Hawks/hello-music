@@ -1,4 +1,4 @@
-import { Disc3, Info, Loader2, Maximize, Minimize, RotateCw, Video, X } from 'lucide-react';
+import { Disc3, Info, Loader2, Maximize, Minimize, Video, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -23,16 +23,16 @@ import { artworkAtPixels } from '@/lib/artwork';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import {
-  retryVideoDiscovery,
   toggleVideoMode,
   useCanShowVideo,
   useHasVideo,
   useVideoError,
   useVideoLoading,
   useVideoMode,
-  useVideoRetryAttempted,
   useVideoStatus,
 } from '@/state/video';
+import { AnuvJainArzWaveBackground } from '@/components/AnuvJainArzWaveBackground';
+import { isExclusiveAnuvJainArzKiyaHai } from '@/components/anuvJainExclusive';
 import { DynamicAlbumBackground } from '@/components/DynamicAlbumBackground';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel } from './LyricsPanel';
@@ -42,7 +42,7 @@ import { UpNext } from './UpNext';
 import { MixWindowHighlight, NerdStats } from './NerdStats';
 import { useScrubber } from './useScrubber';
 import { VideoQuality } from './VideoQuality';
-import { fadeForVolume, VolumeControl } from './VolumeControl';
+import { InlineVolumeBar } from './VolumeControl';
 
 function useBrowserFullScreen(): boolean {
   return useSyncExternalStore(
@@ -58,7 +58,7 @@ function useBrowserFullScreen(): boolean {
 function Scrubber() {
   const { bar, elapsed, remaining, mixLabel, dragging, handlers } = useScrubber();
   return (
-    <div className="group/scrub mt-[clamp(14px,2.2vh,22px)]" data-dragging={dragging || undefined}>
+    <div className="group/scrub mt-[clamp(8px,1.4vh,16px)]" data-dragging={dragging || undefined}>
       {/* A taller hit area than the line it carries, with Apple's white playhead knob on the line. */}
       <div className="group/hit relative flex h-5 cursor-pointer touch-none items-center [--progress:0]" {...handlers}>
         <div
@@ -100,7 +100,7 @@ function Transport() {
   const { togglePlay, next, previous, toggleShuffle, cycleRepeat } = usePlayer.getState();
 
   return (
-    <div className="mx-auto mt-[clamp(6px,1.2vh,14px)] mb-0 flex h-15 w-[min(100%,360px)] items-center justify-between">
+    <div className="mx-auto mt-[clamp(4px,0.9vh,10px)] mb-0 flex h-14 w-[min(100%,360px)] items-center justify-between">
       <button className={toggle} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
         <ShuffleIcon size={30} />
       </button>
@@ -165,12 +165,10 @@ export function FullScreenPlayer() {
   const videoLoading = useVideoLoading(nowPlaying?.videoId);
   const videoError = useVideoError(nowPlaying?.videoId);
   const videoStatus = useVideoStatus(nowPlaying?.videoId);
-  const videoRetried = useVideoRetryAttempted(nowPlaying?.videoId);
   // The right-hand column: Lyrics, Song Information, Up Next, or nothing.
   // Opens on the cover alone, as Apple Music's full-screen player does; panels are a tap away.
   const [panel, setPanel] = useState<'lyrics' | 'info' | 'queue' | null>(null);
   const [idle, setIdle] = useState(false);
-  const [volumeOpen, setVolumeOpen] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastWakeAt = useRef(0);
   const browserFullScreen = useBrowserFullScreen();
@@ -237,6 +235,12 @@ export function FullScreenPlayer() {
   if (!nowPlaying) return null;
   const { videoId, title, artist } = nowPlaying;
   const album = track?.album ?? null;
+  const isExclusiveArz = isExclusiveAnuvJainArzKiyaHai({
+    videoId,
+    title,
+    artist,
+    album: album?.name ?? null,
+  });
   // With a right-hand column; on narrow windows that column fills the screen and the controls sit under it, without the artwork.
   const column = showLyrics || showInfo || showQueue;
   // A music video on its own fills the window.
@@ -250,9 +254,9 @@ export function FullScreenPlayer() {
       // Over everything but menus and dialogs, which portal above it. The on-dark colours come from tokens.css (data-full-screen).
       // --art, the artwork's side: the centrepiece, 550–650px on a desktop (600px at 1440×900), a little
       // smaller beside the lyrics, and never taller than the screen leaves room for under it.
-      className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate animate-enter overflow-hidden text-primary motion-reduce:[animation-name:fade-in] max-md:[--art:min(88vw,calc(100dvh-300px),560px)] ${
-        // Without a column the cover fills the height as Apple's does: the window's height less 253px (675px in a 1917×928 window).
-        column ? '[--art:min(38vw,calc(100dvh-280px),620px)]' : '[--art:min(52vw,calc(100dvh-253px),760px)]'
+      className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate animate-enter overflow-hidden text-primary motion-reduce:[animation-name:fade-in] max-md:[--art:min(88vw,calc(100dvh-300px),540px)] ${
+        // Fill the available height up to the compact controls + bottom volume bar underneath without clipping.
+        column ? '[--art:min(40vw,calc(100dvh-252px),620px)]' : '[--art:min(56vw,calc(100dvh-238px),800px)]'
       }`}
       role="dialog"
       aria-modal="true"
@@ -264,13 +268,20 @@ export function FullScreenPlayer() {
       onKeyDown={wake}
       style={theater && playing && idle ? { cursor: 'none' } : undefined}
     >
-      {/* Pause & hide the 6-layer blurred dynamic background during opaque fullscreen video so 4K / 120 FPS gets full GPU bandwidth. */}
-      <DynamicAlbumBackground
-        artworkUrl={nowPlaying.artworkUrl}
-        variant="fullscreen"
-        paused={theater}
-        className={theater ? 'invisible' : undefined}
-      />
+      {/* Exclusive floating-titles wave backdrop ONLY for "Arz Kiya Hai – Anuv Jain (Coke Studio Bharat)" when Lyrics are not open; all other songs (and Lyrics view) keep DynamicAlbumBackground. */}
+      {isExclusiveArz && !showLyrics ? (
+        <AnuvJainArzWaveBackground
+          paused={theater}
+          className={theater ? 'invisible' : undefined}
+        />
+      ) : (
+        <DynamicAlbumBackground
+          artworkUrl={nowPlaying.artworkUrl}
+          variant="fullscreen"
+          paused={theater}
+          className={theater ? 'invisible' : undefined}
+        />
+      )}
       {videoRequested && !column && (
         <div
           className={`absolute inset-0 transition-opacity duration-400 ease-out ${
@@ -303,7 +314,7 @@ export function FullScreenPlayer() {
         className={
           theater
             ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-opacity duration-300${hidden}`
-            : `grid h-full items-center justify-center gap-x-[clamp(40px,6vw,120px)] px-[clamp(24px,6vw,120px)] ${column ? 'py-14' : 'py-5'} max-md:px-6 max-md:pb-18 ${
+            : `grid h-full items-center justify-center gap-x-[clamp(40px,6vw,120px)] px-[clamp(24px,6vw,120px)] ${column ? 'py-10' : 'py-3'} max-md:px-6 max-md:pb-18 ${
                 column
                   ? 'grid-cols-[var(--art)_minmax(0,34vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
                   : 'grid-cols-[var(--art)]'
@@ -317,17 +328,22 @@ export function FullScreenPlayer() {
           }
           aria-label="Player"
         >
-          {/* Album artwork stays default; switches smoothly to 16:9 video when user enables video mode alongside a column. */}
+          {/* Album artwork stays constant in place and lifts into a floating elevation while playing (settling gently when paused). */}
           <div
-            className={`relative w-(--art) rounded-[12px] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none${
-              video ? ' aspect-video overflow-hidden bg-black' : ' aspect-square'
+            className={`relative w-(--art) rounded-[12px] transition-[transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none${
+              video ? ' aspect-video overflow-hidden bg-black' : playing ? ' aspect-square scale-100' : ' aspect-square scale-[0.94]'
             }${column && !videoRequested ? ' max-md:hidden' : ''}${column && videoRequested ? ' max-md:w-full max-md:max-h-[28dvh]' : ''}${theater ? ' hidden' : ''}`}
+            data-floating={(!video && playing) || undefined}
           >
             {nowPlaying.artworkUrl && (
               <img
                 key={`glow-${nowPlaying.artworkUrl}`}
-                // The radiosity glow: a small copy, blurred and saturated, behind the artwork.
-                className={`${artworkLayer} -z-1 translate-y-3 scale-94 blur-[28px] saturate-200 data-loaded:opacity-45`}
+                // The radiosity glow underneath gives the constant artwork a lifted, floating depth.
+                className={`${artworkLayer} -z-1 transition-[opacity,transform] duration-500 ease-out saturate-200 ${
+                  playing
+                    ? 'translate-y-5 scale-95 blur-[36px] data-loaded:opacity-55'
+                    : 'translate-y-2 scale-90 blur-[24px] data-loaded:opacity-30'
+                }`}
                 src={artworkAtPixels(nowPlaying.artworkUrl, 60)}
                 alt=""
                 referrerPolicy="no-referrer"
@@ -339,7 +355,11 @@ export function FullScreenPlayer() {
             <AlbumArtwork
               videoId={videoId}
               artworkUrl={nowPlaying.artworkUrl}
-              className="absolute inset-0 rounded-[inherit] bg-[#ffffff10] shadow-[0_1px_2px_rgb(0_0_0/0.25),0_24px_64px_-16px_rgb(0_0_0/0.6)]"
+              className={`absolute inset-0 rounded-[inherit] transition-shadow duration-500 ease-out ${
+                playing
+                  ? 'shadow-[0_14px_34px_-6px_rgb(0_0_0/0.55),0_40px_90px_-14px_rgb(0_0_0/0.78)]'
+                  : 'shadow-[0_4px_14px_-2px_rgb(0_0_0/0.35),0_14px_32px_-10px_rgb(0_0_0/0.48)]'
+              }`}
             />
             {videoRequested && column && (
               <VideoSurface
@@ -348,7 +368,7 @@ export function FullScreenPlayer() {
             )}
           </div>
 
-          <div className={`flex items-center gap-3${theater ? '' : ' mt-[clamp(14px,2.4vh,24px)]'}${column ? ' max-md:mt-0' : ''}`}>
+          <div className={`flex items-center gap-3${theater ? '' : ' mt-[clamp(10px,1.6vh,18px)]'}${column ? ' max-md:mt-0' : ''}`}>
             {/* As the mini player's: the title opens the album, each credited name its artist. */}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 items-center">
@@ -392,6 +412,7 @@ export function FullScreenPlayer() {
 
           <Scrubber />
           <Transport />
+          <InlineVolumeBar className="mt-[clamp(6px,1vh,12px)]" />
         </section>
 
         {showLyrics && (
@@ -457,45 +478,25 @@ export function FullScreenPlayer() {
             <span>{videoLoading ? 'Loading Video…' : videoRequested ? 'Show Album Art' : 'Convert to Video'}</span>
           </button>
         )}
-        {!videoRequested && !videoRetried && (videoError || videoStatus === 'unavailable') && (
+        {!videoRequested && videoError && videoStatus !== 'unavailable' && (
           <div
             className="inline-flex items-center gap-1.5 rounded-pill bg-black/45 px-2.5 py-1 type-[500_12px/16px] text-secondary [backdrop-filter:blur(12px)]"
             role="status"
           >
-            <span>{videoError ?? 'Official music video not available.'}</span>
-            {videoStatus === 'unavailable' && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded-pill bg-white/12 px-2 py-0.5 type-[600_11px/14px] text-primary transition-colors hover:bg-white/22 active:scale-95"
-                aria-label="Retry video discovery"
-                data-video-retry
-                onClick={retryVideoDiscovery}
-              >
-                <RotateCw size={11} />
-                <span>Retry</span>
-              </button>
-            )}
+            <span>{videoError}</span>
           </div>
         )}
       </div>
-      {/* Up Next, with the speaker beside it: the level slides in over Up Next, as it does in the pill. */}
-      <div
-        className={`group/actions absolute right-5 bottom-5 z-1 flex items-center [--volume-gap:36px] transition-opacity duration-300${hidden}`}
-        data-volume-open={volumeOpen || undefined}
-        onPointerLeave={() => setVolumeOpen(false)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setVolumeOpen(false);
-        }}
-      >
+      {/* Up Next toggle in the bottom-right corner; volume sits directly below transport. */}
+      <div className={`absolute right-5 bottom-5 z-1 flex items-center transition-opacity duration-300${hidden}`}>
         <button
-          className={`${chromeButton} ${fadeForVolume} aria-pressed:text-primary`}
+          className={`${chromeButton} aria-pressed:text-primary`}
           aria-label="Up Next"
           aria-pressed={showQueue}
           onClick={() => togglePanel('queue')}
         >
           <UpNextIcon size={18} />
         </button>
-        <VolumeControl open={volumeOpen} onOpen={() => setVolumeOpen(true)} className={chromeButton} iconSize={18} />
       </div>
     </div>
   );

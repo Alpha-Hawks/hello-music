@@ -1,8 +1,11 @@
 import type { DetectedExtension } from '@hellomusic/shared/bridge';
 import { create } from 'zustand';
+import { getCachedAlbumArt, lookupAlbumArt, prefetchAlbumArt } from '@/data/artwork/albumArt';
 import type { Track } from '@/data/music/types';
 import { ensureExtension, extensionQueryKey } from '@/extension/useExtension';
+import { prefetchAlbumPalette } from '@/lib/albumPalette';
 import { artworkAtPixels, bestTrackArtwork } from '@/lib/artwork';
+import { preloadArtworkUrl } from '@/lib/artworkCache';
 import { queryClient } from '@/lib/queryClient';
 import { extendStation } from '@/playback/queue/builder';
 import {
@@ -376,11 +379,19 @@ function extensionReady(): boolean {
 const artistNames = (track: Track) => track.artists.map((a) => a.name).join(', ');
 
 function hintOf(track: Track): NowPlaying {
+  const fallback = bestTrackArtwork(track.thumbnail);
+  const cached = getCachedAlbumArt({
+    videoId: track.videoId,
+    title: track.title,
+    artist: artistNames(track),
+    album: track.album?.name ?? null,
+    albumId: track.album?.id ?? null,
+  });
   return {
     videoId: track.videoId,
     title: track.title,
     artist: artistNames(track),
-    artworkUrl: track.thumbnail,
+    artworkUrl: cached?.url ?? fallback,
     durationSec: track.durationSec ?? 0,
     streamInfo: null,
     stream: null,
@@ -745,8 +756,21 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
   cancelCrossfade();
   const token = ++loadToken;
 
-  usePlayer.setState({ index: at, nowPlaying: hintOf(entry.track), status: 'loading', error: null });
+  const initialHint = hintOf(entry.track);
+  if (initialHint.artworkUrl) {
+    preloadArtworkUrl(initialHint.artworkUrl);
+    prefetchAlbumPalette(initialHint.artworkUrl);
+  }
+  usePlayer.setState({ index: at, nowPlaying: initialHint, status: 'loading', error: null });
   updateMediaSession(usePlayer.getState().nowPlaying);
+  resolveOfficialArtwork(
+    entry.track.videoId,
+    entry.track.title,
+    artistNames(entry.track),
+    entry.track.album?.name ?? null,
+    entry.track.album?.id ?? null,
+    initialHint.artworkUrl,
+  );
 
   if (!extensionReady()) {
     await ensureExtension().catch(() => null);
@@ -841,6 +865,8 @@ function afterTrackStarted() {
       index: index - [...played].filter((i) => i < index).length,
     });
   }
+  const latest = usePlayer.getState();
+  prefetchUpcomingArtwork(latest.queue, latest.index);
   void refillAutoplay();
 }
 
@@ -1043,14 +1069,82 @@ function extractSingleSourceLanguage(sourceTitle: string | undefined): string | 
   return matches.length === 1 ? matches[0]! : null;
 }
 
+function applyResolvedArtwork(videoId: string, resolvedUrl: string) {
+  preloadArtworkUrl(resolvedUrl);
+  prefetchAlbumPalette(resolvedUrl);
+  usePlayer.setState((s) => {
+    if (s.nowPlaying?.videoId !== videoId) return s;
+    const nextNowPlaying = s.nowPlaying.artworkUrl === resolvedUrl ? s.nowPlaying : { ...s.nowPlaying, artworkUrl: resolvedUrl };
+    const entry = s.queue[s.index];
+    if (entry && entry.track.videoId === videoId && entry.track.thumbnail !== resolvedUrl) {
+      const queue = [...s.queue];
+      queue[s.index] = { ...entry, track: { ...entry.track, thumbnail: resolvedUrl } };
+      return { nowPlaying: nextNowPlaying, queue };
+    }
+    return nextNowPlaying === s.nowPlaying ? s : { nowPlaying: nextNowPlaying };
+  });
+  const current = usePlayer.getState().nowPlaying;
+  if (current?.videoId === videoId) updateMediaSession(current);
+}
+
+function resolveOfficialArtwork(
+  videoId: string,
+  title: string,
+  artist: string,
+  album: string | null,
+  albumId: string | null,
+  youtubeUrl: string | null,
+) {
+  if (!title.trim() || !artist.trim()) return;
+  const query = { videoId, title, artist, album, albumId, youtubeUrl };
+  const cached = getCachedAlbumArt(query);
+  if (cached?.url) {
+    applyResolvedArtwork(videoId, cached.url);
+    return;
+  }
+  void lookupAlbumArt(query)
+    .then((art) => {
+      if (art?.url) applyResolvedArtwork(videoId, art.url);
+    })
+    .catch(() => undefined);
+}
+
+function prefetchUpcomingArtwork(queue: readonly QueueEntry[], index: number) {
+  if (index < 0) return;
+  const upcoming = queue.slice(index + 1, index + 3).map((e) => ({
+    videoId: e.track.videoId,
+    title: e.track.title,
+    artist: artistNames(e.track),
+    album: e.track.album?.name ?? null,
+    albumId: e.track.album?.id ?? null,
+    youtubeUrl: bestTrackArtwork(e.track.thumbnail),
+  }));
+  if (upcoming.length) {
+    prefetchAlbumArt(upcoming);
+    for (const q of upcoming) {
+      if (q.youtubeUrl) prefetchAlbumPalette(q.youtubeUrl);
+    }
+  }
+}
+
 function applyTrack(track: LoadedTrack, from?: Track) {
-  const artworkUrl = bestTrackArtwork(from?.thumbnail, track.thumbnails);
+  const youtubeArt = bestTrackArtwork(from?.thumbnail, track.thumbnails);
+  const title = from?.title || track.title;
+  const artist = (from && artistNames(from)) || track.author.replace(/ - Topic$/, '');
+  const album = from?.album?.name ?? null;
+  const albumId = from?.album?.id ?? null;
+  const cached = title.trim() && artist.trim()
+    ? getCachedAlbumArt({ videoId: track.videoId, title, artist, album, albumId })
+    : null;
+  const artworkUrl = cached?.url ?? youtubeArt;
+  if (artworkUrl) preloadArtworkUrl(artworkUrl);
+
   const nowPlaying: NowPlaying = {
     videoId: track.videoId,
     // YouTube Music metadata (from the queue) beats the video's own title.
-    title: from?.title || track.title,
+    title,
     // Auto-generated YouTube channels are named "Artist - Topic".
-    artist: (from && artistNames(from)) || track.author.replace(/ - Topic$/, ''),
+    artist,
     artworkUrl,
     durationSec: track.durationSec || from?.durationSec || 0,
     streamInfo: `${track.format} via ${track.client}`,
@@ -1066,12 +1160,13 @@ function applyTrack(track: LoadedTrack, from?: Track) {
     return { nowPlaying, error: null };
   });
   updateMediaSession(nowPlaying);
+  if (!cached) resolveOfficialArtwork(track.videoId, title, artist, album, albumId, youtubeArt);
   const activeEntry = usePlayer.getState().queue[usePlayer.getState().index];
   followVideo({
     videoId: nowPlaying.videoId,
     title: nowPlaying.title,
     artist: nowPlaying.artist,
-    album: from?.album?.name ?? null,
+    album,
     durationSec: nowPlaying.durationSec || null,
     language: extractSingleSourceLanguage(activeEntry?.source?.title),
   });

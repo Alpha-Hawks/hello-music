@@ -5,11 +5,12 @@ import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startLivePresence } from '@/playback/livePresence';
 import { Outlet } from 'react-router';
+import { DynamicAlbumBackground } from '@/components/DynamicAlbumBackground';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
 import { useExtension } from '@/extension/useExtension';
 import { isMobileBrowser } from '@/lib/platform';
-import { restorePlaybackAfterReload } from '@/state/player';
+import { restorePlaybackAfterReload, usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { UpdateDialog } from '@/updates/UpdateDialog';
 import { startUpdateChannel } from '@/updates/useAppUpdate';
@@ -49,6 +50,9 @@ export function AppShell() {
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
   const fullScreen = useUi((s) => s.fullScreen);
+  const artworkUrl = usePlayer((s) => s.nowPlaying?.artworkUrl ?? null);
+  const isPlaying = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
+  const siteAmbientActive = isPlaying && !!artworkUrl && !fullScreen;
 
   let banner = null;
   if (mobile) {
@@ -83,7 +87,14 @@ export function AppShell() {
   return (
     <div className="grid h-full grid-rows-[minmax(0,1fr)_auto]">
       {/* The side panel slides in from beyond the right edge; never let it scroll the page. */}
-      <div className="relative min-h-0 overflow-hidden">
+      <div className="relative isolate min-h-0 overflow-hidden">
+        {/* Whole-website single-color animated artwork ambience while a song is playing. */}
+        <DynamicAlbumBackground
+          artworkUrl={artworkUrl}
+          variant="page"
+          paused={!siteAmbientActive}
+          className={`transition-opacity duration-700 ease-out ${siteAmbientActive ? 'opacity-100' : 'opacity-0'}`}
+        />
         <Sidebar />
         <MobileTopBar />
         {/* The page scrolls under the fixed sidebar and the floating player. */}

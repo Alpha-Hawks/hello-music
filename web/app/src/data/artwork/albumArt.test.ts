@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { appleAtMaxSize, artKey, coreTitle, youtubeOriginal } from './albumArt';
+import { appleAtMaxSize, artKey, coreTitle, extractSoundtrackName, youtubeOriginal } from './albumArt';
+
+describe('extractSoundtrackName', () => {
+  it('extracts movie / soundtrack titles from From-style brackets', () => {
+    expect(extractSoundtrackName('Interval Bang (From "Jailer 2")')).toBe('Jailer 2');
+    expect(extractSoundtrackName('Naatu Naatu [From \'RRR\']')).toBe('RRR');
+    expect(extractSoundtrackName('Flowers')).toBeNull();
+  });
+});
 
 describe('appleAtMaxSize', () => {
   it('asks Apple for its largest, least compressed rendition', () => {

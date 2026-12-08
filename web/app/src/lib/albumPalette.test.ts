@@ -143,6 +143,24 @@ describe('extractPaletteFromPixels across 12 album artwork profiles', () => {
     expect(p.dominant[0]).toBeGreaterThan(p.dominant[2]);
     expect(p.secondary[2]).toBeGreaterThan(p.secondary[0]);
   });
+
+  it('13. extracts 4 distinct chromatic colors plus bright/dark regions and intensity on multicolored artwork', () => {
+    const px = makeBuffer(48, 48, (x, y) => {
+      if (x < 24 && y < 24) return [220, 40, 40, 255]; // red
+      if (x >= 24 && y < 24) return [30, 100, 225, 255]; // blue
+      if (x < 24 && y >= 24) return [30, 185, 95, 255]; // green
+      return [230, 180, 25, 255]; // gold
+    });
+    const p = extractPaletteFromPixels(px, 48, 48);
+    expect(p.monochrome).toBe(false);
+    expect(p.intensity).toBeGreaterThan(0.6);
+    expect(p.tertiary).toBeDefined();
+    expect(p.highlight).toBeDefined();
+    expect(p.deep).toBeDefined();
+    // All four quadrants produce distinct extracted colors
+    const distinct = new Set([p.dominant, p.secondary, p.accent, p.tertiary].map((c) => c.join(',')));
+    expect(distinct.size).toBe(4);
+  });
 });
 
 describe('normalizeArtworkKey & fallback handling', () => {
@@ -150,10 +168,14 @@ describe('normalizeArtworkKey & fallback handling', () => {
     clearAlbumPaletteCache();
   });
 
-  it('collapses googleusercontent size suffixes into a single cache key', () => {
+  it('collapses googleusercontent and Apple mzstatic size suffixes into a single cache key', () => {
     const small = 'https://lh3.googleusercontent.com/abc123=w60-h60-l90-rj';
     const large = 'https://lh3.googleusercontent.com/abc123=w544-h544-l90-rj';
     expect(normalizeArtworkKey(small)).toBe(normalizeArtworkKey(large));
+
+    const appleSmall = 'https://is1-ssl.mzstatic.com/image/thumb/Music1/v4/x/cover.jpg/300x300bb.webp';
+    const apple4k = 'https://is1-ssl.mzstatic.com/image/thumb/Music1/v4/x/cover.jpg/3840x3840bb-100.jpg';
+    expect(normalizeArtworkKey(appleSmall)).toBe(normalizeArtworkKey(apple4k));
   });
 
   it('falls back safely to DEFAULT_PALETTE when image loading fails or URL is empty', async () => {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { CinematicActorsHero } from '@/components/music/CinematicActorsHero';
+import { SearchField } from '@/components/music/SearchField';
 import { SongDiscoveryShelf } from '@/components/music/SongDiscoveryShelf';
 import { UnifiedCinematicLanguageSelector } from '@/components/music/UnifiedCinematicLanguageSelector';
 import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
@@ -35,6 +37,7 @@ function useRecentlyPlayed(): Track[] {
  *   Recently Played, Popular Right Now, and Discover More — never album collections.
  */
 export default function HomePage() {
+  const navigate = useNavigate();
   const { missing } = useYouTubeReady();
   const [exploreOpen, setExploreOpen] = useState(false);
   const selected = useLanguage((s) => s.selected);
@@ -106,6 +109,15 @@ export default function HomePage() {
     <>
       <CinematicActorsHero onOpenExplorer={() => setExploreOpen(true)} />
       <UnifiedCinematicLanguageSelector open={exploreOpen} onClose={() => setExploreOpen(false)} />
+
+      <div className="flex justify-center px-(--body-gutter) pt-5 pb-2 max-sm:px-4" data-home-search-bar>
+        <SearchField
+          initial=""
+          onSearch={(q) => {
+            if (q) navigate(`/search?q=${encodeURIComponent(q)}`);
+          }}
+        />
+      </div>
 
       {activeError ? (
         <LoadError error={activeError} onRetry={retryActive} />

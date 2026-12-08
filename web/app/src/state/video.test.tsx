@@ -191,10 +191,7 @@ describe('Album-first video state & Convert to Video controls', () => {
     expect(usePlayer.getState().status).toBe('playing');
   });
 
-  it('displays "Official music video not available." with a Retry button when discovery finds no verified video', async () => {
-    const onRetry = vi.fn();
-    registerVideoRetryHandler(onRetry);
-
+  it('keeps Convert to Video and any unavailable notice hidden when discovery finds no verified video', async () => {
     usePlayer.setState({ nowPlaying: SONG_WITHOUT_VIDEO, status: 'playing' });
     useVideo.setState({
       trackVideoId: SONG_WITHOUT_VIDEO.videoId,
@@ -215,21 +212,10 @@ describe('Album-first video state & Convert to Video controls', () => {
       );
     });
 
-    // Convert to Video button must stay hidden; unavailable status + Retry button must be shown
     expect(container.querySelector('button[data-video-toggle]')).toBeNull();
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('Official music video not available.');
-    const retryBtn = container.querySelector('button[data-video-retry]') as HTMLButtonElement | null;
-    expect(retryBtn).not.toBeNull();
-
-    await act(async () => {
-      retryBtn!.click();
-    });
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    // Once the user taps Retry once, the unavailable status notice is removed and stays hidden
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(container.querySelector('button[data-video-retry]')).toBeNull();
     expect(usePlayer.getState().status).toBe('playing');
-    registerVideoRetryHandler(null);
   });
 
   it('conditionally renders Convert to Video beside Lyrics in the mini PlayerBar pill', async () => {

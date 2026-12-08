@@ -12,8 +12,16 @@ export interface AlbumPalette {
   secondary: Rgb;
   /** Luminous highlight lobe color. */
   accent: Rgb;
+  /** Fourth distinct chromatic color for multicolored artwork (or harmonious blend). */
+  tertiary: Rgb;
+  /** Bright chromatic region color for soft atmospheric lighting. */
+  highlight: Rgb;
+  /** Dark chromatic region color for rich cinematic depth. */
+  deep: Rgb;
   /** Ultra-deep shadow pocket color for depth and contrast. */
   shadow: Rgb;
+  /** Overall chromatic energy / saturation of the artwork (0..1). */
+  intensity: number;
   /** True when the artwork has negligible chroma (black-and-white / grayscale). */
   monochrome: boolean;
 }
@@ -23,7 +31,11 @@ export const DEFAULT_PALETTE: AlbumPalette = {
   dominant: [68, 68, 82],
   secondary: [46, 48, 60],
   accent: [104, 106, 126],
+  tertiary: [58, 60, 76],
+  highlight: [122, 124, 144],
+  deep: [24, 24, 34],
   shadow: [10, 10, 14],
+  intensity: 0.25,
   monochrome: true,
 };
 
@@ -36,6 +48,8 @@ const paletteCache = new Map<string, AlbumPalette>();
 const inflightExtractions = new Map<string, Promise<AlbumPalette>>();
 
 const RESIZABLE_HOST = /googleusercontent\.com|ggpht\.com/;
+const APPLE_RESIZABLE = /mzstatic\.com/i;
+const APPLE_SIZE_SUFFIX = /\/\d+x\d+[a-z]*(?:-\d+)?\.(jpg|png|webp)$/i;
 const PROXYABLE_HOST = /(?:^|\.)(?:ytimg\.com|ggpht\.com|googleusercontent\.com)$/i;
 
 export function clearAlbumPaletteCache(): void {
@@ -48,6 +62,9 @@ export function normalizeArtworkKey(url: string): string {
   if (!trimmed) return '';
   if (RESIZABLE_HOST.test(trimmed)) {
     return trimmed.replace(/=[^/=]*$/, '');
+  }
+  if (APPLE_RESIZABLE.test(trimmed) && APPLE_SIZE_SUFFIX.test(trimmed)) {
+    return trimmed.replace(APPLE_SIZE_SUFFIX, '');
   }
   return trimmed;
 }
@@ -177,6 +194,7 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray, width: number,
 
   let opaqueCount = 0;
   let chromaticCount = 0;
+  let totalSat = 0;
   const lumHistogram = new Uint32Array(16);
 
   for (let p = 0; p < totalPixels; p += step) {
@@ -192,6 +210,7 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray, width: number,
     const lum = luminanceOf(rgb);
 
     opaqueCount++;
+    totalSat += sat;
     if (sat > 0.14 && lum > 0.04 && lum < 0.96) chromaticCount++;
     const lumBin = Math.min(15, Math.floor(lum * 16));
     lumHistogram[lumBin] = (lumHistogram[lumBin] ?? 0) + 1;
@@ -237,12 +256,19 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray, width: number,
     const domLevel = Math.round(clamp(70 + meanLum * 48, 66, 118));
     const secLevel = Math.round(clamp(domLevel - 24, 42, 92));
     const accLevel = Math.round(clamp(domLevel + 38, 104, 160));
+    const terLevel = Math.round(clamp(domLevel - 10, 52, 104));
+    const hiLevel = Math.round(clamp(accLevel + 16, 118, 176));
+    const deepLevel = Math.round(clamp(secLevel - 18, 22, 54));
     return {
       base: [16, 16, 16],
       dominant: [domLevel, domLevel, domLevel],
       secondary: [secLevel, secLevel, secLevel],
       accent: [accLevel, accLevel, accLevel],
+      tertiary: [terLevel, terLevel, terLevel],
+      highlight: [hiLevel, hiLevel, hiLevel],
+      deep: [deepLevel, deepLevel, deepLevel],
       shadow: [10, 10, 10],
+      intensity: 0.18,
       monochrome: true,
     };
   }
@@ -287,18 +313,76 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray, width: number,
       ? deriveHarmonious(rawSec, 8, 0.34, 0.56, 1.32)
       : deriveHarmonious(rawDom, 18, 0.34, 0.54, 1.38);
 
+  // Pick a 4th distinct chromatic color for multicolored artwork (e.g. rainbow/collage covers)
+  let bestTertiary: Bucket | null = null;
+  let bestTertiaryScore = -1;
+  for (const b of list) {
+    if (b === domBucket || b === secBucket || b === bestAccent) continue;
+    if (b.count < minSignificant) continue;
+    if (rgbDistance(b.mean, rawDom) < 52 || rgbDistance(b.mean, rawSec) < 48 || rgbDistance(b.mean, rawAcc) < 48) continue;
+    const tScore = b.count * (0.3 + 1.8 * b.avgSat) * midtoneWeight(b.avgLum);
+    if (tScore > bestTertiaryScore) {
+      bestTertiaryScore = tScore;
+      bestTertiary = b;
+    }
+  }
+  const rawTer: Rgb = bestTertiary
+    ? bestTertiary.mean
+    : [
+        Math.round((rawDom[0] * 0.55 + rawSec[0] * 0.45)),
+        Math.round((rawDom[1] * 0.55 + rawSec[1] * 0.45)),
+        Math.round((rawDom[2] * 0.55 + rawSec[2] * 0.45)),
+      ];
+
+  // Brightest significant chromatic region for atmospheric lighting highlights
+  let brightBucket: Bucket | null = null;
+  let brightScore = -1;
+  for (const b of list) {
+    if (b.count < minSignificant || b.avgSat < 0.14 || b.avgLum < 0.25 || b.avgLum > 0.94) continue;
+    const score = b.avgLum * (0.4 + 1.6 * b.avgSat) * Math.min(1, b.count / (opaqueCount * 0.02));
+    if (score > brightScore) {
+      brightScore = score;
+      brightBucket = b;
+    }
+  }
+  const rawHighlight = brightBucket ? brightBucket.mean : deriveHarmonious(rawAcc, 10, 0.4, 0.62, 1.25);
+
+  // Darkest rich chromatic region for deep cinematic shadow pockets
+  let darkBucket: Bucket | null = null;
+  let darkScore = -1;
+  for (const b of list) {
+    if (b.count < minSignificant || b.avgLum < 0.03 || b.avgLum > 0.32) continue;
+    const score = (1 - b.avgLum) * (0.3 + 1.4 * b.avgSat) * Math.min(1, b.count / (opaqueCount * 0.02));
+    if (score > darkScore) {
+      darkScore = score;
+      darkBucket = b;
+    }
+  }
+  const rawDeep = darkBucket ? darkBucket.mean : rawSec;
+
   const dominant = shapeTone(rawDom, 0.24, 0.48, 1.32);
   const secondary = shapeTone(rawSec, 0.2, 0.42, 1.28);
   const accent = shapeTone(rawAcc, 0.34, 0.58, 1.38);
+  const tertiary = shapeTone(rawTer, 0.22, 0.46, 1.26);
+  const highlight = shapeTone(rawHighlight, 0.38, 0.64, 1.28);
+  const deep = shapeTone(rawDeep, 0.07, 0.16, 1.15);
   const base = shapeTone(rawDom, 0.05, 0.11, 1.15);
   const shadow = shapeTone(secBucket ? rawSec : rawDom, 0.035, 0.085, 1.0);
+
+  const avgSat = totalSat / opaqueCount;
+  const chromaticRatio = chromaticCount / opaqueCount;
+  const intensity = clamp(avgSat * 0.65 + chromaticRatio * 0.35, 0.15, 1);
 
   return {
     base,
     dominant,
     secondary,
     accent,
+    tertiary,
+    highlight,
+    deep,
     shadow,
+    intensity,
     monochrome: false,
   };
 }
@@ -436,6 +520,14 @@ export function getCachedAlbumPalette(url: string | null | undefined): AlbumPale
   if (!url) return null;
   const key = normalizeArtworkKey(url);
   return key ? paletteCache.get(key) ?? null : null;
+}
+
+/** Warms the palette cache in the background for upcoming queue tracks so song transitions start immediately. */
+export function prefetchAlbumPalette(url: string | null | undefined): void {
+  if (!url || typeof Image === 'undefined') return;
+  const key = normalizeArtworkKey(url);
+  if (!key || paletteCache.has(key) || inflightExtractions.has(key)) return;
+  void extractAlbumPalette(url).catch(() => undefined);
 }
 
 /**

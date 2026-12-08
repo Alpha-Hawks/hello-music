@@ -1,32 +1,21 @@
 /**
  * The original album cover for a track, at the largest size its source has.
  *
- * Why the player looked soft before: it only ever showed YouTube's copy of the
- * cover, asked for at 1200px or less (lib/artwork.ts), and YouTube's copy is a
- * re-encode of whatever the label uploaded. Apple Music's catalogue keeps the
- * label's master (commonly 3000×3000), and Cover Art Archive keeps whatever
- * MusicBrainz editors uploaded at full size.
+ * Replacement priority:
+ * 1. Original official high-resolution song artwork (Apple Music 3000px–4K master).
+ * 2. Official high-resolution movie soundtrack cover (extracted from "(From ...)" or soundtrack metadata).
+ * 3. Original official main album artwork (Apple Music album -> Cover Art Archive -> YouTube Music album).
+ * 4. Official promotional / YouTube original upload (`=s0` on Google CDN, `maxresdefault.jpg` on i.ytimg.com).
  *
- * Sources, best first:
- * 1. Apple Music (the public iTunes Search API): a scored song search, so the
- *    same artist's other album is never taken; the URL's size template is
- *    rewritten to Apple's ceiling, and Apple answers with the master's own
- *    size when that is smaller. Nothing is upscaled.
- * 2. MusicBrainz + Cover Art Archive: the release (or the release group) for
- *    the exact title, artist and album, then its front cover's original file.
- * 3. YouTube's own copy, at its original upload size (`=s0`).
- *
- * Embedded tags (ID3, FLAC, MP4) are where the phone app reads local files'
- * covers; the web player only streams from YouTube, which carries none, so
- * that step has nothing to read here.
- *
- * Every lookup is cached: in memory, and in localStorage across reloads.
+ * Every lookup is cached by song key, videoId, albumId, and ISRC in memory and localStorage.
+ * Broken/invalidated URLs can be evicted so stale URLs are never reused.
  */
 
 import { lyricsGet, urlWith } from '@/lyrics/http';
 import { highResArtwork } from '@/lib/artwork';
+import { preloadArtworkUrl } from '@/lib/artworkCache';
 import { obj, parse, str, type Json } from '@/data/apple/artistPage';
-import { isCompilation, matches, normalizeForMatch, ranked } from '@/data/apple/motion';
+import { isCompilation, matches, normalizeForMatch, ranked, splitArtists } from '@/data/apple/motion';
 import { appleWebToken } from '@/data/apple/webToken';
 
 export type ArtSource = 'apple' | 'coverartarchive' | 'youtube';
@@ -43,26 +32,29 @@ export interface ArtQuery {
   title: string;
   artist: string;
   album: string | null;
+  albumId?: string | null;
+  isrc?: string | null;
   /** YouTube's artwork for the track, the last resort. */
   youtubeUrl: string | null;
 }
 
-/** Apple's ceiling: asking for more returns the same master. `-100` is JPEG quality 100, the least compression Apple offers. */
+/** Apple's standard ceiling; genuine 4K masters reported by catalog metadata preserve their own dimensions. */
 const APPLE_SIZE = '3000x3000bb-100.jpg';
 
-/** Asked for nothing bigger: the browser region's storefront, as the motion artwork does. */
 const storefront = (() => {
   const region = typeof navigator === 'undefined' ? '' : (navigator.language.split('-')[1] ?? '');
   return /^[a-z]{2}$/i.test(region) ? region.toLowerCase() : 'us';
 })();
 
-async function getJson(url: string, headers?: Record<string, string>): Promise<Json | null> {
-  // Through the local server (or the extension): neither Apple's search nor MusicBrainz is reliable cross-origin.
-  const body = await lyricsGet(url, { route: 'extension', ...(headers && { headers }) });
+async function getJson(
+  url: string,
+  { route = 'direct', headers }: { route?: 'direct' | 'extension'; headers?: Record<string, string> } = {},
+): Promise<Json | null> {
+  const body = await lyricsGet(url, { route, ...(headers && { headers }) });
   return body === null ? null : obj(parse(body));
 }
 
-// ---- 1. Apple Music --------------------------------------------------------------
+// ---- 1. Apple Music (Song -> Movie Soundtrack -> Main Album) -----------------------------
 
 /**
  * A title without the credits services add in brackets: `(From "Dhurandhar")`,
@@ -77,7 +69,14 @@ export function coreTitle(title: string): string {
     .trim();
 }
 
-/** An iTunes Search result in the catalogue's shape, so motion.ts's scoring applies as it is. */
+/** Extracts an official movie / soundtrack name from `(From "Movie Name")` style brackets, if present. */
+export function extractSoundtrackName(rawTitle: string): string | null {
+  const match = rawTitle.match(/[([](?:from|original motion picture soundtrack(?:\s+from)?)\s+["'“‘]?([^)\]"'”’]+)["'”’]?[)\]]/i);
+  const name = match?.[1]?.trim();
+  return name && name.length >= 2 ? name : null;
+}
+
+/** An iTunes Search song result in the catalogue's shape, so motion.ts's scoring applies as it is. */
 function asCatalogHit(result: Json): Json {
   return {
     attributes: {
@@ -89,17 +88,34 @@ function asCatalogHit(result: Json): Json {
   };
 }
 
-/** A catalogue song hit with its title cored and its artwork template filled at the master's own size. */
-function asAmpHit(song: Json): Json | null {
-  const a = obj(song.attributes);
+/** An iTunes Search album result in the catalogue's shape. */
+function asCatalogAlbumHit(result: Json): Json {
+  return {
+    attributes: {
+      name: coreTitle(str(result.collectionName)),
+      artistName: str(result.artistName),
+      albumName: coreTitle(str(result.collectionName)),
+    },
+    artwork: str(result.artworkUrl100),
+  };
+}
+
+/** A catalogue song or album hit with its title cored and its artwork template filled at the master's own size. */
+function asAmpHit(item: Json, isAlbum = false): Json | null {
+  const a = obj(item.attributes);
   const art = obj(a?.artwork);
   const template = str(art?.url);
   if (!a || !template) return null;
   const width = Number(art?.width) || 3000;
   const height = Number(art?.height) || width;
+  const name = coreTitle(str(a.name));
   return {
-    attributes: { name: coreTitle(str(a.name)), artistName: str(a.artistName), albumName: str(a.albumName) },
-    // The catalogue states the master's size; asking for exactly that is never an upscale.
+    attributes: {
+      name,
+      artistName: str(a.artistName),
+      albumName: isAlbum ? name : str(a.albumName),
+    },
+    // The catalogue states the master's size (3000px or genuine 4K 3840px+); asking for exactly that is never an upscale.
     artwork: template.replace('{w}x{h}', `${width}x${height}`).replace(/\{f\}/, 'jpg').replace(/bb\.jpg$/, 'bb-100.jpg'),
     size: width,
   };
@@ -112,34 +128,43 @@ async function ampSongs(term: string): Promise<Json[]> {
   const token = await appleWebToken();
   if (!token) return [];
   const root = await getJson(urlWith(`${AMP}/${storefront}/search`, { term, types: 'songs', limit: 15 }), {
-    Authorization: `Bearer ${token}`,
+    route: 'extension',
+    headers: { Authorization: `Bearer ${token}` },
   });
   const songs = (obj(obj(obj(root?.results)?.songs))?.data as Json[] | undefined) ?? [];
-  return songs.map((s) => obj(s)).flatMap((s) => (s ? [asAmpHit(s)].filter((h): h is Json => !!h) : []));
+  return songs.map((s) => obj(s)).flatMap((s) => (s ? [asAmpHit(s, false)].filter((h): h is Json => !!h) : []));
+}
+
+async function ampAlbums(term: string): Promise<Json[]> {
+  const token = await appleWebToken();
+  if (!token) return [];
+  const root = await getJson(urlWith(`${AMP}/${storefront}/search`, { term, types: 'albums', limit: 15 }), {
+    route: 'extension',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const albums = (obj(obj(obj(root?.results)?.albums))?.data as Json[] | undefined) ?? [];
+  return albums.map((s) => obj(s)).flatMap((s) => (s ? [asAmpHit(s, true)].filter((h): h is Json => !!h) : []));
 }
 
 async function itunesSongs(term: string): Promise<Json[]> {
   const root = await getJson(
     urlWith('https://itunes.apple.com/search', { term, entity: 'song', media: 'music', limit: 25, country: storefront }),
+    { route: 'direct' },
   );
   return ((root?.results as Json[] | undefined) ?? []).filter((r): r is Json => !!obj(r)).map(asCatalogHit);
+}
+
+async function itunesAlbums(term: string): Promise<Json[]> {
+  const root = await getJson(
+    urlWith('https://itunes.apple.com/search', { term, entity: 'album', media: 'music', limit: 15, country: storefront }),
+    { route: 'direct' },
+  );
+  return ((root?.results as Json[] | undefined) ?? []).filter((r): r is Json => !!obj(r)).map(asCatalogAlbumHit);
 }
 
 /** Apple's resizable artwork URL at its largest, least compressed size. */
 export function appleAtMaxSize(url: string): string | null {
   return /\/\d+x\d+[a-z]*(-\d+)?\.(jpg|png|webp)$/.test(url) ? url.replace(/\/[^/]+$/, `/${APPLE_SIZE}`) : null;
-}
-
-export async function fromApple(rawTitle: string, artist: string, rawAlbum: string | null): Promise<AlbumArt | null> {
-  const title = coreTitle(rawTitle);
-  // A YouTube "album" that is just the song's own title is a single's page, not an album name to match.
-  const album = rawAlbum && normalizeForMatch(coreTitle(rawAlbum)) !== normalizeForMatch(title) ? coreTitle(rawAlbum) : null;
-  const term = [artist.split(/,|&/)[0]!.trim(), title].join(' ');
-  for (const search of [ampSongs, itunesSongs]) {
-    const art = pickApple(await search(term).catch(() => []), title, artist, album);
-    if (art) return art;
-  }
-  return null;
 }
 
 function pickApple(hits: Json[], title: string, artist: string, album: string | null): AlbumArt | null {
@@ -157,13 +182,58 @@ function pickApple(hits: Json[], title: string, artist: string, album: string | 
   return url ? { url, source: 'apple', size: known } : null;
 }
 
+function pickAppleAlbum(hits: Json[], albumName: string, artist: string): AlbumArt | null {
+  const best = ranked(hits, albumName, artist, albumName, true);
+  const wantAlbum = normalizeForMatch(albumName);
+  const wantArtists = splitArtists(artist);
+  const pick = best.find((hit) => {
+    const a = obj(hit.attributes);
+    if (!a) return false;
+    const gotAlbum = normalizeForMatch(str(a.name));
+    if (isCompilation(gotAlbum)) return false;
+    const albumMatches = gotAlbum === wantAlbum || gotAlbum.startsWith(`${wantAlbum} `) || wantAlbum.startsWith(`${gotAlbum} `);
+    if (!albumMatches) return false;
+    const hitArtists = splitArtists(str(a.artistName));
+    // Soundtracks often credit "Various Artists" or the composer alongside one of the singers.
+    return hitArtists.some((h) => wantArtists.includes(h)) || /various artists/i.test(str(a.artistName));
+  });
+  if (!pick) return null;
+  const known = typeof pick.size === 'number' ? (pick.size as number) : null;
+  const url = known ? str(pick.artwork) : appleAtMaxSize(str(pick.artwork));
+  return url ? { url, source: 'apple', size: known } : null;
+}
+
+export async function fromApple(rawTitle: string, artist: string, rawAlbum: string | null): Promise<AlbumArt | null> {
+  const title = coreTitle(rawTitle);
+  // A YouTube "album" that is just the song's own title is a single's page, not an album name to match.
+  const album = rawAlbum && normalizeForMatch(coreTitle(rawAlbum)) !== normalizeForMatch(title) ? coreTitle(rawAlbum) : null;
+  const leadArtist = artist.split(/,|&/)[0]!.trim();
+  const term = [leadArtist, title].join(' ');
+  for (const search of [ampSongs, itunesSongs]) {
+    const art = pickApple(await search(term).catch(() => []), title, artist, album);
+    if (art) return art;
+  }
+
+  // Priority 2 & 3: Official movie soundtrack cover or main album cover when individual song search had no exact match.
+  const soundtrack = extractSoundtrackName(rawTitle);
+  const albumTargets = [soundtrack, album].filter((v): v is string => !!v);
+  for (const target of albumTargets) {
+    const albumTerm = `${target} ${leadArtist}`.trim();
+    for (const searchAlbum of [ampAlbums, itunesAlbums]) {
+      const art = pickAppleAlbum(await searchAlbum(albumTerm).catch(() => []), target, artist);
+      if (art) return art;
+    }
+  }
+  return null;
+}
+
 // ---- 2. MusicBrainz + Cover Art Archive ------------------------------------------------
 
 /** MusicBrainz asks every client to name itself, and allows about one request a second. */
 const MB_HEADERS = { 'User-Agent': 'HelloMusicWeb/1.0 ( https://github.com/dinesh-netha/hello-music )', Accept: 'application/json' };
 let mbQueue: Promise<unknown> = Promise.resolve();
 function mbGet(url: string): Promise<Json | null> {
-  const run = mbQueue.then(() => getJson(url, MB_HEADERS));
+  const run = mbQueue.then(() => getJson(url, { route: 'direct', headers: MB_HEADERS }));
   mbQueue = run.catch(() => null).then(() => new Promise((r) => setTimeout(r, 1100)));
   return run;
 }
@@ -209,7 +279,7 @@ async function releaseGroups(title: string, artist: string, album: string | null
 
 export async function fromCoverArtArchive(title: string, artist: string, album: string | null): Promise<AlbumArt | null> {
   for (const group of await releaseGroups(title, artist, album)) {
-    const root = await getJson(`https://coverartarchive.org/release-group/${group}`);
+    const root = await getJson(`https://coverartarchive.org/release-group/${group}`, { route: 'direct' });
     const images = ((root?.images as Json[] | undefined) ?? []).filter((i) => i.front === true || i.front === 'true');
     // `image` is the original upload; the thumbnails are re-encodes of it.
     const url = str(images[0]?.image).replace(/^http:/, 'https:');
@@ -225,9 +295,31 @@ export function youtubeOriginal(url: string): string {
   return highResArtwork(url);
 }
 
-// ---- Cache and lookup -------------------------------------------------------------------
+/**
+ * Fallback to the main album's own official square cover on YouTube Music when
+ * the track itself only carried a lower-quality or video-frame thumbnail.
+ */
+async function fromYouTubeMainAlbum(albumId: string | null | undefined): Promise<AlbumArt | null> {
+  if (!albumId || !albumId.startsWith('MPREb_')) return null;
+  try {
+    const { getMusicClient } = await import('@/playback/youtube/innertube');
+    const yt = await getMusicClient();
+    const album = await yt.music.getAlbum(albumId);
+    const header = album.header as { thumbnail?: { contents?: { url: string; width: number; height: number }[] } } | undefined;
+    const thumbs = header?.thumbnail?.contents ?? [];
+    const square = thumbs
+      .filter((t) => t.url && Math.abs((t.width || 1) / (t.height || 1) - 1) <= 0.12)
+      .sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
+    if (!square?.url) return null;
+    return { url: youtubeOriginal(square.url), source: 'youtube', size: null };
+  } catch {
+    return null;
+  }
+}
 
-const STORE_KEY = 'hellomusic:album-art:v3';
+// ---- Smart Cache (song key, videoId, albumId, ISRC) and lookup -------------------------
+
+const STORE_KEY = 'hellomusic:album-art:v4';
 const STORE_LIMIT = 600;
 /** A track no source had: asked again after a day, not on every play. */
 const MISS_TTL_MS = 24 * 60 * 60_000;
@@ -245,14 +337,9 @@ function loadStore(): Record<string, Stored> {
   }
 }
 
-function remember(key: string, art: AlbumArt | null) {
-  const entry = { art, at: Date.now() };
-  memory.set(key, entry);
+function saveStore(store: Record<string, Stored>) {
   try {
-    const store = loadStore();
-    store[key] = entry;
     const keys = Object.keys(store);
-    // Oldest out first once full.
     if (keys.length > STORE_LIMIT) {
       keys.sort((a, b) => store[a]!.at - store[b]!.at).slice(0, keys.length - STORE_LIMIT).forEach((k) => delete store[k]);
     }
@@ -262,12 +349,57 @@ function remember(key: string, art: AlbumArt | null) {
   }
 }
 
-function recalled(key: string): Stored | null {
-  const hit = memory.get(key) ?? loadStore()[key] ?? null;
-  if (!hit) return null;
-  if (!hit.art && Date.now() - hit.at > MISS_TTL_MS) return null;
-  memory.set(key, hit);
-  return hit;
+function aliasKeys(q: Partial<ArtQuery>): string[] {
+  const aliases: string[] = [];
+  if (q.videoId?.trim()) aliases.push(`vid:${q.videoId.trim()}`);
+  if (q.isrc?.trim()) aliases.push(`isrc:${q.isrc.trim().toUpperCase()}`);
+  if (q.albumId?.trim()) aliases.push(`alb:${q.albumId.trim()}`);
+  return aliases;
+}
+
+function remember(key: string, art: AlbumArt | null, q?: Partial<ArtQuery>) {
+  const entry = { art, at: Date.now() };
+  memory.set(key, entry);
+  const store = loadStore();
+  store[key] = entry;
+  if (art && q) {
+    for (const alias of aliasKeys(q)) {
+      memory.set(alias, entry);
+      store[alias] = entry;
+    }
+  }
+  saveStore(store);
+}
+
+function recalled(key: string, q?: Partial<ArtQuery>): Stored | null {
+  const store = loadStore();
+  const hasTitleAndArtist = !!(q?.title?.trim() && q?.artist?.trim());
+  const candidates = hasTitleAndArtist ? [key] : [key, ...(q ? aliasKeys(q) : [])];
+  for (const candidate of candidates) {
+    const hit = memory.get(candidate) ?? store[candidate] ?? null;
+    if (!hit) continue;
+    if (!hit.art && Date.now() - hit.at > MISS_TTL_MS) continue;
+    memory.set(candidate, hit);
+    return hit;
+  }
+  return null;
+}
+
+/** Evicts any cached entry pointing to a broken or expired image URL. */
+export function invalidateAlbumArt(url: string): void {
+  if (!url) return;
+  for (const [key, entry] of memory.entries()) {
+    if (entry.art?.url === url) memory.delete(key);
+  }
+  const store = loadStore();
+  let changed = false;
+  for (const key of Object.keys(store)) {
+    if (store[key]?.art?.url === url) {
+      delete store[key];
+      changed = true;
+    }
+  }
+  if (changed) saveStore(store);
 }
 
 /** The cache key: what was played, not where it was played from, so one song shares its cover across videos. */
@@ -275,22 +407,34 @@ export function artKey(q: Pick<ArtQuery, 'title' | 'artist' | 'album'>): string 
   return [q.title, q.artist, q.album ?? ''].map(normalizeForMatch).join('|');
 }
 
+/** Synchronously checks cached verified artwork for [q] when already resolved. */
+export function getCachedAlbumArt(q: Pick<ArtQuery, 'title' | 'artist' | 'album'> & Partial<ArtQuery>): AlbumArt | null {
+  const key = artKey(q);
+  return recalled(key, q)?.art ?? null;
+}
+
 /** The best cover found for [q] by the catalogue sources, or null; YouTube is the caller's fallback. */
 export function lookupAlbumArt(q: ArtQuery): Promise<AlbumArt | null> {
   if (!q.title.trim() || !q.artist.trim()) return Promise.resolve(null);
   const key = artKey(q);
-  const known = recalled(key);
+  const known = recalled(key, q);
   if (known) return Promise.resolve(known.art);
   let running = inflight.get(key);
   if (!running) {
     running = (async () => {
-      const attempts = [() => fromApple(q.title, q.artist, q.album), () => fromCoverArtArchive(q.title, q.artist, q.album)];
+      const cleanTitle = coreTitle(q.title);
+      const cleanAlbum = q.album ? coreTitle(q.album) : null;
+      const attempts = [
+        () => fromApple(q.title, q.artist, q.album),
+        () => fromCoverArtArchive(cleanTitle, q.artist, cleanAlbum),
+        () => fromYouTubeMainAlbum(q.albumId),
+      ];
       let failed = false;
       for (const attempt of attempts) {
         try {
           const art = await attempt();
           if (art) {
-            remember(key, art);
+            remember(key, art, q);
             return art;
           }
         } catch {
@@ -303,6 +447,22 @@ export function lookupAlbumArt(q: ArtQuery): Promise<AlbumArt | null> {
     inflight.set(key, running);
   }
   return running;
+}
+
+/**
+ * Prefetches official artwork and warms the browser's decoded image cache for
+ * upcoming tracks in the queue. Never blocks active playback.
+ */
+export function prefetchAlbumArt(queries: readonly ArtQuery[]): void {
+  for (const q of queries) {
+    if (q.youtubeUrl) preloadArtworkUrl(q.youtubeUrl);
+    if (!q.title.trim() || !q.artist.trim()) continue;
+    void lookupAlbumArt(q)
+      .then((art) => {
+        if (art?.url) preloadArtworkUrl(art.url);
+      })
+      .catch(() => undefined);
+  }
 }
 
 /** What to show for [q] right now: the catalogue's cover when it's known, else YouTube's original. */
