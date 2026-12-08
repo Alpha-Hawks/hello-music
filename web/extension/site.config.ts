@@ -1,11 +1,9 @@
-/** The web player's production origin. */
-export const PRODUCTION_ORIGIN = 'https://hellomusic.in';
+/** The web player's primary production origin (Vercel deployment). */
+export const PRODUCTION_ORIGIN = 'https://app-3olg.vercel.app';
 
-/** The same site at its Cloudflare Pages address (the production branch's deploy). */
+/** Additional hosted origins for the web player. */
+const LEGACY_ORIGIN = 'https://hellomusic.in';
 const PAGES_ORIGIN = 'https://hellomusic-8bw.pages.dev';
-
-/** The Vercel deployment origin. */
-const VERCEL_ORIGIN = 'https://app-3olg.vercel.app';
 
 /** The Vite dev server (web/app/vite.config.ts pins the port). */
 const DEV_ORIGIN = 'http://localhost:5173';
@@ -15,15 +13,15 @@ const DEV_ORIGIN = 'http://localhost:5173';
  * this list, and it becomes externally_connectable (Chromium), the relay's
  * content-script matches (Firefox) and the DNR rules' initiatorDomains.
  *
- * hellomusic.in, its pages.dev address and Vercel deploy always, and the dev
- * server too except in a store build (HELLOMUSIC_STORE_BUILD=1), so a published
- * extension never answers a page on localhost. HELLOMUSIC_SITE_ORIGINS
+ * app-3olg.vercel.app, hellomusic.in and its pages.dev address always, and the
+ * dev server too except in a store build (HELLOMUSIC_STORE_BUILD=1), so a
+ * published extension never answers a page on localhost. HELLOMUSIC_SITE_ORIGINS
  * (comma-separated) replaces the list. The first origin is the one the popup
  * and homepage_url link to.
  */
 export const SITE_ORIGINS: string[] = (
   process.env.HELLOMUSIC_SITE_ORIGINS ??
-  [PRODUCTION_ORIGIN, PAGES_ORIGIN, VERCEL_ORIGIN, ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
+  [PRODUCTION_ORIGIN, LEGACY_ORIGIN, PAGES_ORIGIN, ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
 )
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
