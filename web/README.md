@@ -63,7 +63,17 @@ Then open `http://localhost:5173/extension`. It shows "Installed", with the vers
 | `HELLOMUSIC_STORE_BUILD=1` | extension build | Leaves out the dev `key` for a Chrome Web Store upload |
 | `VITE_EXTENSION_ID_CHROMIUM` | app (`app/.env.local`) | The pinned dev id. Set it for a store-built extension |
 | `VITE_ANDROID_APP_URL` | app | The GitHub releases page |
-| `VITE_PARTY_SERVER_URL` | app (`app/.env.local`, Pages env) | None. The Listen Together server; `vite build` fails without it |
+| `VITE_PARTY_SERVER_URL` | app (`app/.env.local`, Netlify or Pages build environment) | None. The Listen Together server; `vite build` fails without it |
+
+## Deploy (Netlify CLI)
+
+From `web`, select the app explicitly when creating a draft deploy:
+
+```bash
+netlify deploy --filter @hellomusic/app --context deploy-preview
+```
+
+Pass `--filter @hellomusic/app` wherever you control the deploy command. For the automatic preview runner, which omits the flag, the brace pattern in `pnpm-workspace.yaml` lists `app` first: pnpm expands all three members, while Netlify CLI 27.23.0 detects only the first. Recheck this behavior when upgrading the CLI. Set `VITE_PARTY_SERVER_URL` in the Netlify build environment for both Production and Deploy Previews.
 
 ## Deploy (Cloudflare Pages)
 
