@@ -1,6 +1,6 @@
 [package]
 name = "hello-music"
-version = "1.0.0"
+version = "1.0.1"
 description = "Hello Music Desktop Application for Windows"
 authors = ["Hello Music"]
 license = "GPL-3.0"
