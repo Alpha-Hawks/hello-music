@@ -1,5 +1,6 @@
 import { ChevronRight, Users } from 'lucide-react';
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
+import { checkForUpdateNow } from '@/updates/useAppUpdate';
 import { MdOutlineExtension } from 'react-icons/md';
 import { SiApplemusic, SiDiscord, SiSpotify, SiYoutubemusic } from 'react-icons/si';
 import { PageHeader } from '@/components/PageHeader';
@@ -68,6 +69,8 @@ export default function SettingsPage() {
   const setShareHistory = useHistorySettings((s) => s.setShare);
   const { setAutoplay, setCrossfade, setAutomix, setAutomixBars, setShowNerdStats } = usePlayer.getState();
   const themeMode = useTheme((s) => s.mode);
+  const [checking, setChecking] = useState(false);
+  const [updateText, setUpdateText] = useState('');
   const setThemeMode = useTheme((s) => s.setMode);
   const [lyrics, setLyrics] = useState(false);
   // The local server plays without the extension, but Spotify and Discord still need the real one.
@@ -139,6 +142,37 @@ export default function SettingsPage() {
             onChange={setShareHistory}
           />
           <CanvasToggle />
+        </section>
+
+        <h2 className={settingsUi.sectionHeader}>Updates</h2>
+        <section className={settingsUi.group}>
+          <div className={settingsUi.integration}>
+            <span className={settingsUi.integrationName}>Hello Music {__APP_VERSION__}</span>
+            <span className={settingsUi.value}>{updateText}</span>
+            <button
+              type="button"
+              className={settingsUi.integrationName}
+              disabled={checking}
+              onClick={() => {
+                setChecking(true);
+                setUpdateText('Checking…');
+                void checkForUpdateNow().then((result) => {
+                  setChecking(false);
+                  setUpdateText(
+                    result === 'available'
+                      ? 'Update available'
+                      : result === 'current'
+                        ? 'Up to date'
+                        : result === 'off'
+                          ? 'Updates are not set up in this build'
+                          : 'Couldn’t reach the update server',
+                  );
+                });
+              }}
+            >
+              Check for updates
+            </button>
+          </div>
         </section>
 
         <h2 className={settingsUi.sectionHeader}>Apple Music</h2>

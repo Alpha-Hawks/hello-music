@@ -151,6 +151,32 @@ function reconsider() {
   if (wanted !== open) useAppUpdate.setState({ open: wanted });
 }
 
+export type ManualCheck = 'available' | 'current' | 'unreachable' | 'off';
+
+/**
+ * "Check for updates" in Settings: asks the server now. An update found opens
+ * the popup even if it was dismissed or snoozed before.
+ */
+export async function checkForUpdateNow(): Promise<ManualCheck> {
+  const server = config.updateServerUrl;
+  if (!server) return 'off';
+  try {
+    const response = await fetch(`${server}/api/releases/latest?platform=${PLATFORM}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return 'unreachable';
+    const status: unknown = await response.json();
+    const offer = offerFrom(status, config.appVersion);
+    apply(status);
+    if (!offer) return 'current';
+    useAppUpdate.setState({ open: true });
+    return 'available';
+  } catch {
+    return 'unreachable';
+  }
+}
+
 /**
  * Starts the channel; returns its stop. Without a release server
  * (VITE_UPDATE_SERVER_URL, or the Listen Together server) it does nothing.

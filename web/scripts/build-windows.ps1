@@ -55,7 +55,12 @@ fn main() {
 Push-Location $wrap; cargo build --release -q; Pop-Location
 Copy-Item "$wrap\target\release\lldwrap.exe" "$ToolDir\lldwrap.exe" -Force
 
-# Frontend and the bundled Chrome extension.
+# Frontend and the bundled Chrome extension. The installer needs the release
+# server (for "Check for updates" and the update popup) and the party server
+# (vite build requires it). Both are the same backend on Render.
+$server = if ($env:HM_SERVER_URL) { $env:HM_SERVER_URL } else { 'https://hello-music-server.onrender.com' }
+$env:VITE_PARTY_SERVER_URL = $server
+$env:VITE_UPDATE_SERVER_URL = $server
 npx -y pnpm@12.11.2 --dir "$root\web" install
 npx -y pnpm@12.11.2 --dir "$root\web\app" build
 npx -y pnpm@12.11.2 --dir "$root\web\extension" build
