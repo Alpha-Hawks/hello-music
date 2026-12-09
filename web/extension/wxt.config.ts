@@ -27,13 +27,18 @@ export default defineConfig({
   }),
   manifest: ({ browser }) => ({
     name: 'Hello Music',
-    description: 'Connects the Hello Music web player to YouTube Music, Spotify and Discord.',
+    description: 'Connects the Hello Music Desktop application to YouTube Music, Spotify and Discord.',
     homepage_url: SITE_ORIGINS[0],
-    // `cookies` reads the YouTube session for signed-in requests (phase 5);
-    // the cookies themselves never leave the extension (lib/ytAuth.ts).
-    // `scripting` reads the Discord token from a discord.com tab, and only on
-    // the user's "Connect Discord" (lib/discord.ts).
-    permissions: ['storage', 'declarativeNetRequest', 'cookies', ...(DISCORD_PRESENCE ? ['scripting'] : [])],
+    // `nativeMessaging` connects Chrome to the Hello Music Desktop native host (`com.hellomusic.desktop`).
+    // `cookies` reads the YouTube session for signed-in requests; cookies never leave the extension (lib/ytAuth.ts).
+    // `scripting` reads the Discord token from a discord.com tab, and only on "Connect Discord" (lib/discord.ts).
+    permissions: [
+      'storage',
+      'declarativeNetRequest',
+      'cookies',
+      ...(browser === 'firefox' ? [] : ['nativeMessaging']),
+      ...(DISCORD_PRESENCE ? ['scripting'] : []),
+    ],
     // YouTube (phases 3 and 5) and Spotify (phase 9; the sp_dc cookie is read
     // and used here only, lib/spotify.ts). The site's own origins are listed
     // because header rules need host access to the initiator as well as the
@@ -74,7 +79,7 @@ export default defineConfig({
         }),
   }),
   // The connect page only exists in builds that include Discord.
-  filterEntrypoints: DISCORD_PRESENCE ? undefined : ['background', 'popup', 'grant', 'relay'],
+  filterEntrypoints: DISCORD_PRESENCE ? undefined : ['background', 'popup', 'grant', 'relay', 'ytm'],
   hooks: {
     // Firefox only: the relay content script runs on the site's origins.
     'build:manifestGenerated': (wxt, manifest) => {

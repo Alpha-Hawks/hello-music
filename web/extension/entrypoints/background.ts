@@ -12,6 +12,15 @@ import {
 } from '@hellomusic/shared/bridge';
 import * as discord from '../lib/discord';
 import { grantedOrigins, lyricsFetch, requestOrigins } from '../lib/lyricsFetch';
+import {
+  executeYtmCommand,
+  forwardBridgeEventToNative,
+  getDesktopHostStatus,
+  getYtmState,
+  initNativeDesktopBridge,
+  launchDesktopApp,
+  reconnectDesktopHost,
+} from '../lib/nativeDesktop';
 import { installRules } from '../lib/rules';
 import { authState, invalidateAccounts, isSessionCookie, selectChannel, setConnected } from '../lib/ytAuth';
 import * as spotify from '../lib/spotify';
@@ -24,7 +33,15 @@ const ALLOWED_ORIGINS = new Set(__SITE_ORIGINS__);
 const OWN_ORIGIN = new URL(browser.runtime.getURL('/')).origin;
 
 /** Grows as each phase lands its methods; Discord only in builds that include it. */
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'lyrics', 'spotify', ...(discord.AVAILABLE ? (['discord'] as const) : [])];
+const CAPABILITIES: Capability[] = [
+  'yt',
+  'yt.auth',
+  'yt.stats',
+  'ytm',
+  'lyrics',
+  'spotify',
+  ...(discord.AVAILABLE ? (['discord'] as const) : []),
+];
 
 function originOf(sender: Browser.runtime.MessageSender): string | null {
   if (sender.origin) return sender.origin;
@@ -148,6 +165,18 @@ async function handle(request: BridgeRequest): Promise<BridgeResponse> {
         await discord.setPresence(track, options);
         return okResponse<'discord.presence'>(request.id, {});
       }
+      case 'ytm.getState':
+        return okResponse<'ytm.getState'>(request.id, getYtmState());
+      case 'ytm.command': {
+        const ok = await executeYtmCommand((request as BridgeRequest<'ytm.command'>).params);
+        return okResponse<'ytm.command'>(request.id, { ok });
+      }
+      case 'desktop.status':
+        return okResponse<'desktop.status'>(request.id, getDesktopHostStatus());
+      case 'desktop.launch':
+        return okResponse<'desktop.launch'>(request.id, await launchDesktopApp());
+      case 'desktop.reconnect':
+        return okResponse<'desktop.reconnect'>(request.id, reconnectDesktopHost());
       default:
         return errorResponse(request.id, 'unsupported', `${request.method} isn't available in this version of the extension.`);
     }
@@ -181,6 +210,9 @@ function listener(
 const ports = new Set<Browser.runtime.Port>();
 
 function broadcast(event: BridgeEvent): void {
+  if (event.event === 'yt.authState' || event.event === 'spotify.authState' || event.event === 'discord.state') {
+    forwardBridgeEventToNative(event);
+  }
   for (const port of ports) {
     try {
       port.postMessage(event);
@@ -257,6 +289,9 @@ export default defineBackground(() => {
   });
 
   browser.cookies.onChanged.addListener(onCookieChanged);
+
+  // Connect to the registered Hello Music Desktop Native Messaging host (`com.hellomusic.desktop`).
+  initNativeDesktopBridge({ handleBridgeRequest: handle, broadcast });
 
   // Discord's account is written by the connect page as well as here.
   discord.onDiscordState((data) => broadcast({ event: 'discord.state', data }));

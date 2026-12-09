@@ -2,13 +2,17 @@ import './style.css';
 import {
   BRIDGE_CHANNEL,
   BRIDGE_PROTOCOL,
+  EVENTS_PORT,
+  type BridgeEvent,
   type BridgeMethod,
   type BridgeResponse,
+  type DesktopHostStatus,
   type ParamsOf,
   type ResultOf,
   type DiscordState,
   type SpotifyAuthState,
   type YtAuthState,
+  type YtmTabTrackState,
 } from '@hellomusic/shared/bridge';
 
 declare const __SITE_ORIGINS__: string[];
@@ -163,14 +167,53 @@ function discordRow(state: DiscordState | null): HTMLLIElement | null {
 }
 
 const list = document.getElementById('integrations')!;
+let desktopState: DesktopHostStatus | null = null;
+let ytmTabState: YtmTabTrackState | null = null;
 let youtubeState: YtAuthState | null = null;
 let spotifyState: SpotifyAuthState | null = null;
 let discordStateNow: DiscordState | null = null;
 
+function desktopRow(state: DesktopHostStatus | null, ytm: YtmTabTrackState | null): HTMLLIElement {
+  if (!state) return simpleRow('Desktop App', 'Checking…');
+  const row = el('li', 'row account');
+  const who = el('span', 'who');
+  let action: HTMLElement;
+
+  if (state.desktopRunning) {
+    const syncText =
+      ytm?.available && ytm.title
+        ? `Synced · ${ytm.title}`
+        : ytm?.available
+          ? 'Connected · YouTube Music open'
+          : 'Connected · Ready';
+    who.append(el('span', 'title', 'Hello Music Desktop'), el('span', 'detail', syncText));
+    action = button('Open YTM', () => void call('ytm.command', { action: 'openTab' }));
+  } else if (state.nativeHostConnected) {
+    who.append(el('span', 'title', 'Hello Music Desktop'), el('span', 'detail', 'Desktop application not running'));
+    action = button('Launch', () => {
+      void call('desktop.launch', {}).then(() => {
+        setTimeout(() => void call('desktop.status', {}).then(setDesktop), 900);
+      });
+    });
+  } else {
+    const detailText = state.problem?.includes('not found')
+      ? 'Desktop app not installed'
+      : 'Disconnected · Install or open Desktop App';
+    const detail = el('span', 'detail', detailText);
+    if (state.problem) detail.title = state.problem;
+    who.append(el('span', 'title', 'Hello Music Desktop'), detail);
+    action = button('Reconnect', () => void call('desktop.reconnect', {}).then(setDesktop));
+  }
+  row.append(el('span', 'avatar'), who, action);
+  return row;
+}
+
 function render(): void {
+  const desktop = desktopRow(desktopState, ytmTabState);
   const youtube = youtubeRow(youtubeState, setYoutube) as HTMLLIElement & { problemRow?: HTMLLIElement };
   const discord = discordRow(discordStateNow);
   list.replaceChildren(
+    desktop,
     youtube,
     ...(youtube.problemRow ? [youtube.problemRow] : []),
     spotifyRow(spotifyState),
@@ -178,6 +221,14 @@ function render(): void {
   );
 }
 
+function setDesktop(state: DesktopHostStatus): void {
+  desktopState = state;
+  render();
+}
+function setYtmTab(state: YtmTabTrackState): void {
+  ytmTabState = state;
+  render();
+}
 function setYoutube(state: YtAuthState): void {
   youtubeState = state;
   render();
@@ -193,11 +244,29 @@ function setDiscord(state: DiscordState): void {
 
 document.getElementById('version')!.textContent = `v${browser.runtime.getManifest().version}`;
 const site = document.getElementById('site') as HTMLAnchorElement;
-site.href = __SITE_ORIGINS__[0] ?? '#';
+site.textContent = 'YouTube Music';
+site.href = 'https://music.youtube.com/';
 
 render();
+call('desktop.status', {}).then(setDesktop).catch(() => undefined);
+call('ytm.getState', {}).then(setYtmTab).catch(() => undefined);
 call('yt.authState', {})
   .then(setYoutube)
   .catch(() => list.replaceChildren(simpleRow('YouTube Music', 'Couldn’t read the session')));
 call('spotify.authState', {}).then(setSpotify).catch(() => undefined);
 call('discord.state', {}).then(setDiscord).catch(() => undefined);
+
+try {
+  const port = browser.runtime.connect({ name: EVENTS_PORT });
+  port.onMessage.addListener((raw: unknown) => {
+    const evt = raw as BridgeEvent | null;
+    if (!evt) return;
+    if (evt.event === 'desktop.status') setDesktop(evt.data);
+    else if (evt.event === 'ytm.state') setYtmTab(evt.data);
+    else if (evt.event === 'yt.authState') setYoutube(evt.data);
+    else if (evt.event === 'spotify.authState') setSpotify(evt.data);
+    else if (evt.event === 'discord.state') setDiscord(evt.data);
+  });
+} catch {
+  // Ignore port disconnect on popup close.
+}

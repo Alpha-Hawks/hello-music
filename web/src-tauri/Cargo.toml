@@ -1,0 +1,43 @@
+[package]
+name = "hello-music"
+version = "1.0.0"
+description = "Hello Music Desktop Application for Windows"
+authors = ["Hello Music"]
+license = "GPL-3.0"
+edition = "2021"
+default-run = "hello-music"
+
+[[bin]]
+name = "hello-music"
+path = "src/main.rs"
+
+[[bin]]
+name = "hellomusic-native-host"
+path = "src/bin/hellomusic-native-host.rs"
+
+[lib]
+name = "hellomusic_desktop_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "io-std", "net", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate"] }
+base64 = "0.22"
+url = "2"
+urlencoding = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -24,8 +24,8 @@ import {
  *   on our origin relays `window.postMessage` ↔ `runtime.sendMessage`.
  */
 export interface Bridge {
-  /** `local`: the site's own server standing in for the extension (web/app/localProxy.ts). */
-  readonly transport: 'external' | 'relay' | 'local';
+  /** `local`: the site's own server; `native`: Tauri Desktop App <-> Named Pipe <-> Native Messaging Host. */
+  readonly transport: 'external' | 'relay' | 'local' | 'native';
   call<M extends BridgeMethod>(method: M, params: ParamsOf<M>, options?: CallOptions): Promise<ResultOf<M>>;
   /**
    * The extension's pushes (auth changes now, Discord status later). Returns

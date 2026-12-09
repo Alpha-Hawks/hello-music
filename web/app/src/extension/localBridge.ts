@@ -1,13 +1,19 @@
 import { BridgeCallError, type Bridge, type DetectedExtension } from '@hellomusic/shared/bridge';
+import { isTauriDesktop, tauriNativeBridge } from '@/desktop/tauriClient';
 
 /**
- * The page side of the local server's stand-in for the extension
- * (app/localProxy.ts). Requests to YouTube's hosts are sent through
- * `/__proxy/`, which adds the headers the extension's rules used to add, and
- * the bridge methods playback needs are answered by `/__bridge`.
+ * The page side of the local/desktop stand-in for the extension
+ * (app/localProxy.ts in dev; in-process `hmproxy://` custom URI scheme inside
+ * the native Tauri 2 Windows Desktop app — zero open network ports!).
  */
 
-const PROXY_PREFIX = '/__proxy/';
+function proxyPrefix(): string {
+  return isTauriDesktop() ? 'http://hmproxy.localhost/proxy/' : '/__proxy/';
+}
+
+function bridgeEndpoint(): string {
+  return isTauriDesktop() ? 'http://hmproxy.localhost/bridge' : '/__bridge';
+}
 
 function needsProxy(url: URL): boolean {
   const host = url.hostname;
@@ -21,7 +27,7 @@ function needsProxy(url: URL): boolean {
   return false;
 }
 
-/** [input]'s URL through the local proxy when it's one the extension used to handle, else null. */
+/** [input]'s URL through the local/desktop proxy when it's one the extension used to handle, else null. */
 function proxied(raw: string): string | null {
   let url: URL;
   try {
@@ -29,7 +35,7 @@ function proxied(raw: string): string | null {
   } catch {
     return null;
   }
-  return needsProxy(url) ? `${PROXY_PREFIX}${encodeURIComponent(url.toString())}` : null;
+  return needsProxy(url) ? `${proxyPrefix()}${encodeURIComponent(url.toString())}` : null;
 }
 
 let installed = false;
@@ -67,7 +73,7 @@ export const localBridge: Bridge = {
     const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     let response: Response;
     try {
-      response = await fetch('/__bridge', {
+      response = await fetch(bridgeEndpoint(), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ method, params }),
@@ -89,8 +95,20 @@ export const localBridge: Bridge = {
   },
 };
 
-/** The local server's bridge, when the site is served by it; null otherwise (a static deploy). */
+/** The Tauri native/Named-Pipe bridge in the Desktop App, or Vite's local server bridge in dev. */
 export async function detectLocalBridge(): Promise<DetectedExtension | null> {
+  if (isTauriDesktop()) {
+    proxyEnabled = true;
+    try {
+      const info = await tauriNativeBridge.call('ping', {}, { timeoutMs: 2500 });
+      return { bridge: tauriNativeBridge, info };
+    } catch {
+      return {
+        bridge: tauriNativeBridge,
+        info: { version: 'desktop-standalone', protocol: 1, browser: 'chromium', capabilities: ['yt', 'lyrics', 'addon'] },
+      };
+    }
+  }
   try {
     const info = await localBridge.call('ping', {}, { timeoutMs: 1500 });
     proxyEnabled = true;

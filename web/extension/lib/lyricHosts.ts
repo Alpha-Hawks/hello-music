@@ -18,8 +18,6 @@ export const LYRIC_ORIGINS = [
   'https://lyricsplus.atomix.one',
   'https://lyricsplus.binimum.org',
   'https://lyricsplus.prjktla.workers.dev',
-  'https://lyricsplus-seven.vercel.app',
-  'https://lyrics-plus-backend.vercel.app',
   'https://lrclib.net',
   'https://mobileservice.kugou.com',
   'https://lyrics.kugou.com',

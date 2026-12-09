@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { getAudio, getMixBeat, getPlayhead, usePlayer } from '@/state/player';
+import {
+  getAudio,
+  getMixBeat,
+  getPlayhead,
+  getYtmInterpolatedPlayhead,
+  isYtmConnectedPlaybackActive,
+  usePlayer,
+} from '@/state/player';
 import { getVideoElement, isVideoAudioActive, useVideo } from '@/state/video';
 
 export function clock(seconds: number): string {
@@ -84,11 +91,35 @@ export function useScrubber() {
   const [dragging, setDragging] = useState<number | null>(null);
 
   useEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+
+    if (isYtmConnectedPlaybackActive()) {
+      let frame = 0;
+      const drawRemote = () => {
+        const remote = getYtmInterpolatedPlayhead();
+        if (!remote) return;
+        const duration = remote.durationSec;
+        const paused = remote.paused;
+        const time = dragging !== null && duration > 0 ? dragging * duration : remote.sec;
+        const base = Math.min(1, Math.max(0, duration > 0 ? time / duration : 0));
+        const progress = String(base);
+        element.style.setProperty('--progress', progress);
+        element.parentElement?.parentElement?.style.setProperty('--progress', progress);
+        element.style.opacity = '';
+        if (elapsed.current) elapsed.current.textContent = clock(time);
+        if (remaining.current) remaining.current.textContent = `-${clock(Math.max(0, (duration || 0) - time))}`;
+        if (mixLabel.current) mixLabel.current.style.opacity = '0';
+        if (!paused || dragging !== null) frame = requestAnimationFrame(drawRemote);
+      };
+      drawRemote();
+      return () => cancelAnimationFrame(frame);
+    }
+
     const audio = getAudio();
     const video = videoOwns ? getVideoElement() : null;
     const media: HTMLMediaElement | null = videoOwns && video ? video : audio;
-    const element = bar.current;
-    if (!media || !element) return;
+    if (!media) return;
     let frame = 0;
     const draw = () => {
       const duration = media.duration;
@@ -128,7 +159,7 @@ export function useScrubber() {
 
   const handlers = {
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-      if (!getAudio() && !isVideoAudioActive()) return;
+      if (!getAudio() && !isVideoAudioActive() && !isYtmConnectedPlaybackActive()) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       setDragging(fractionAt(e));
     },
@@ -137,6 +168,12 @@ export function useScrubber() {
     },
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
       if (dragging === null) return;
+      if (isYtmConnectedPlaybackActive()) {
+        const remote = getYtmInterpolatedPlayhead();
+        if (remote && remote.durationSec > 0) seek(fractionAt(e) * remote.durationSec);
+        setDragging(null);
+        return;
+      }
       const media = isVideoAudioActive() ? getVideoElement() : getAudio();
       if (media && Number.isFinite(media.duration)) seek(fractionAt(e) * media.duration);
       setDragging(null);

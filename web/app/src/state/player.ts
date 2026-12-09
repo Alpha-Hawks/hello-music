@@ -1,6 +1,7 @@
-import type { DetectedExtension } from '@hellomusic/shared/bridge';
+import type { DetectedExtension, YtmTabTrackState } from '@hellomusic/shared/bridge';
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
+import { registerUnifiedPlayerSync, useDesktopConnection } from '@/desktop/useDesktopConnection';
 import { ensureExtension, extensionQueryKey } from '@/extension/useExtension';
 import { prefetchAlbumPalette } from '@/lib/albumPalette';
 import { artworkAtPixels, bestTrackArtwork } from '@/lib/artwork';
@@ -157,6 +158,32 @@ let decks: Deck[] | null = null;
 let decksPromise: Promise<Deck[]> | null = null;
 let active = 0;
 
+/** True while the Unified Music Player is mirroring & controlling Chrome's active YouTube Music tab. */
+let ytmRemoteOwnsPlayer = false;
+let ytmClockAnchor: { positionSec: number; durationSec: number; playing: boolean; anchoredAt: number } = {
+  positionSec: 0,
+  durationSec: 0,
+  playing: false,
+  anchoredAt: 0,
+};
+
+export function isYtmConnectedPlaybackActive(): boolean {
+  return ytmRemoteOwnsPlayer;
+}
+
+export function getYtmInterpolatedPlayhead(): { sec: number; durationSec: number; paused: boolean } | null {
+  if (!ytmRemoteOwnsPlayer) return null;
+  const elapsed = ytmClockAnchor.playing ? Math.max(0, (performance.now() - ytmClockAnchor.anchoredAt) / 1000) : 0;
+  const rawSec = ytmClockAnchor.positionSec + elapsed;
+  const sec =
+    ytmClockAnchor.durationSec > 0 ? Math.min(ytmClockAnchor.durationSec, Math.max(0, rawSec)) : Math.max(0, rawSec);
+  return {
+    sec,
+    durationSec: ytmClockAnchor.durationSec,
+    paused: !ytmClockAnchor.playing,
+  };
+}
+
 /** The audio element in front, if playback has started at least once. */
 export function getAudio(): HTMLAudioElement | null {
   return decks?.[active]?.audio ?? null;
@@ -164,11 +191,14 @@ export function getAudio(): HTMLAudioElement | null {
 
 /**
  * Where the song in front is, in seconds, and whether it's moving. Its
- * element, except while a loop mix plays it from a deck: then the mix's own
- * beat clock, which loops and follows the tempo ramp (the element is paused
- * underneath). The lyrics and the seek bars read this.
+ * element, except while YouTube Music Connected Mode mirrors Chrome's active
+ * YouTube Music tab, or while a loop mix plays it from a deck.
  */
 export function getPlayhead(): { sec: number; paused: boolean } | null {
+  if (ytmRemoteOwnsPlayer) {
+    const ytmHead = getYtmInterpolatedPlayhead();
+    if (ytmHead) return { sec: ytmHead.sec, paused: ytmHead.paused };
+  }
   if (isVideoAudioActive()) {
     const video = getVideoElement();
     return { sec: Number.isFinite(video.currentTime) ? video.currentTime : 0, paused: video.paused };
@@ -550,10 +580,24 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   },
 
   next() {
+    if (ytmRemoteOwnsPlayer) {
+      void useDesktopConnection.getState().sendYtmCommand({ action: 'next' });
+      return;
+    }
     void advance(false).then(intent);
   },
 
   previous() {
+    if (ytmRemoteOwnsPlayer) {
+      const headSec = getPlayhead()?.sec ?? 0;
+      const ytm = useDesktopConnection.getState().ytm;
+      if (headSec > BACK_RESTARTS_AFTER_SEC && ytm.canSeek) {
+        get().seek(0);
+        return;
+      }
+      void useDesktopConnection.getState().sendYtmCommand({ action: 'previous' });
+      return;
+    }
     const { index, queue, repeat } = get();
     const headSec = getPlayhead()?.sec ?? 0;
     if (headSec > BACK_RESTARTS_AFTER_SEC) return get().seek(0);
@@ -564,6 +608,19 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   },
 
   togglePlay() {
+    if (ytmRemoteOwnsPlayer) {
+      const wasPlaying = ytmClockAnchor.playing;
+      const currentSec = getYtmInterpolatedPlayhead()?.sec ?? ytmClockAnchor.positionSec;
+      ytmClockAnchor = {
+        ...ytmClockAnchor,
+        positionSec: currentSec,
+        playing: !wasPlaying,
+        anchoredAt: performance.now(),
+      };
+      set((s) => ({ status: wasPlaying ? 'paused' : 'playing', deck: s.deck + 1 }));
+      void useDesktopConnection.getState().sendYtmCommand({ action: 'togglePlay' });
+      return;
+    }
     // A loop mix holds both elements paused: settle it onto a playing song first.
     if (graph?.dj.loopMixing) cancelCrossfade();
     const { nowPlaying, status, index } = get();
@@ -605,6 +662,20 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   },
 
   seek(seconds) {
+    if (ytmRemoteOwnsPlayer) {
+      const clamped =
+        ytmClockAnchor.durationSec > 0
+          ? Math.max(0, Math.min(seconds, ytmClockAnchor.durationSec))
+          : Math.max(0, seconds);
+      ytmClockAnchor = {
+        ...ytmClockAnchor,
+        positionSec: clamped,
+        anchoredAt: performance.now(),
+      };
+      set((s) => ({ deck: s.deck + 1 }));
+      void useDesktopConnection.getState().sendYtmCommand({ action: 'seek', seekSec: clamped });
+      return;
+    }
     if (isVideoAudioActive()) {
       cancelCrossfade();
       const video = getVideoElement();
@@ -815,6 +886,18 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
   const state = usePlayer.getState();
   const entry = state.queue[at];
   if (!entry) return;
+
+  // Prevent duplicate audio: when starting local Standalone playback, exit YouTube Music Connected Mode
+  // and pause any active playback in Chrome's YouTube Music tab first.
+  const desktopConn = useDesktopConnection.getState();
+  if (ytmRemoteOwnsPlayer || desktopConn.mode === 'ytm-connected') {
+    ytmRemoteOwnsPlayer = false;
+    desktopConn.setMode('standalone');
+  }
+  if (autoplay && desktopConn.extensionConnected && desktopConn.ytm.playbackState === 'playing') {
+    void desktopConn.sendYtmCommand({ action: 'pause' });
+  }
+
   cancelCrossfade();
   const token = ++loadToken;
 
@@ -1393,3 +1476,101 @@ export const partyPlayer = {
     usePlayer.setState({ queue: [...queue.slice(0, index + 1), ...tracks.map((t, i) => asEntry(t, tiers[i] ?? 'user', PARTY_SOURCE))] });
   },
 };
+
+// ---- Unified Music Player: YouTube Music Connected Mode synchronization ------------
+
+function stopAllLocalStandaloneMedia(): void {
+  loadToken++;
+  cancelCrossfade();
+  if (decks) {
+    for (const d of decks) {
+      d.audio.pause();
+      void d.engine.stop().catch(() => undefined);
+    }
+  }
+  if (isVideoAudioActive()) {
+    const video = getVideoElement();
+    video.pause();
+    video.muted = true;
+    resetVideoForTrack(null);
+  }
+}
+
+function syncFromYoutubeMusicTab(ytm: YtmTabTrackState, connectedActive: boolean): void {
+  if (!connectedActive || !ytm.available || !ytm.title) {
+    if (ytmRemoteOwnsPlayer) {
+      ytmRemoteOwnsPlayer = false;
+      ytmClockAnchor = { ...ytmClockAnchor, playing: false };
+      const { queue, index } = usePlayer.getState();
+      if (index >= 0 && queue[index]) {
+        usePlayer.setState((s) => ({
+          nowPlaying: hintOf(queue[index]!.track),
+          status: 'paused',
+          error: null,
+          deck: s.deck + 1,
+        }));
+      } else {
+        usePlayer.setState((s) => ({
+          nowPlaying: null,
+          status: 'idle',
+          error: null,
+          deck: s.deck + 1,
+        }));
+      }
+    }
+    return;
+  }
+
+  // Strictly prevent duplicate audio: silence all local audio/video decks before reflecting YTM playback.
+  stopAllLocalStandaloneMedia();
+  ytmRemoteOwnsPlayer = true;
+
+  const isPlaying = ytm.playbackState === 'playing';
+  ytmClockAnchor = {
+    positionSec: Math.max(0, ytm.positionSec),
+    durationSec: Math.max(0, ytm.durationSec),
+    playing: isPlaying,
+    anchoredAt: performance.now(),
+  };
+
+  if (ytm.artworkUrl) {
+    preloadArtworkUrl(ytm.artworkUrl);
+    prefetchAlbumPalette(ytm.artworkUrl);
+  }
+
+  const videoId = ytm.videoId || `ytm-${ytm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`;
+  const mappedStatus: PlayerStatus =
+    ytm.playbackState === 'playing'
+      ? 'playing'
+      : ytm.playbackState === 'buffering'
+        ? 'buffering'
+        : 'paused';
+
+  const nowPlaying: NowPlaying = {
+    videoId,
+    title: ytm.title,
+    artist: ytm.artist || (ytm.album ?? 'YouTube Music'),
+    artworkUrl: ytm.artworkUrl,
+    durationSec: ytm.durationSec,
+    streamInfo: 'YouTube Music · Chrome Extension Sync',
+    stream: {
+      codec: 'YouTube Music',
+      itag: null,
+      bitrateKbps: null,
+      sampleRateHz: null,
+      channels: 2,
+      mode: 'direct',
+      client: 'CHROME_YTM',
+    },
+  };
+
+  usePlayer.setState((s) => ({
+    nowPlaying,
+    status: mappedStatus,
+    error: null,
+    mixing: false,
+    deck: s.deck + 1,
+  }));
+}
+
+registerUnifiedPlayerSync(syncFromYoutubeMusicTab);

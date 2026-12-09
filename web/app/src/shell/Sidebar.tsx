@@ -19,6 +19,7 @@ import { config } from '@/config';
 import { LIBRARY_SECTIONS, type LibrarySection } from '@/data/music/library';
 import { useLibraryPlaylists, useSignedIn } from '@/data/music/queries';
 import { useSpotifyPlaylists } from '@/data/spotify/queries';
+import { ConnectionStatusPill } from '@/desktop/ConnectionStatusPill';
 import { useExtension } from '@/extension/useExtension';
 import { useExtensionUpdate } from '@/extension/useExtensionUpdate';
 import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
@@ -166,6 +167,7 @@ export function Sidebar() {
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
         </div>
         <div className="flex flex-col gap-2 pt-3 pr-3 pb-5 pl-5">
+          <ConnectionStatusPill onNavigate={close} />
           {!local && (
             <PrefetchNavLink to="/extension" className={item} onClick={close}>
               {/* Chrome's own toolbar glyph for extensions (Material "extension"). */}

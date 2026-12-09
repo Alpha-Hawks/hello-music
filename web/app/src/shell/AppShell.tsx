@@ -8,6 +8,9 @@ import { Outlet } from 'react-router';
 import { DynamicAlbumBackground } from '@/components/DynamicAlbumBackground';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
+import { DesktopSetupModal } from '@/desktop/DesktopSetupModal';
+import { isTauriDesktop } from '@/desktop/tauriClient';
+import { startDesktopConnectionMonitor, useDesktopConnection } from '@/desktop/useDesktopConnection';
 import { useExtension } from '@/extension/useExtension';
 import { isMobileBrowser } from '@/lib/platform';
 import { restorePlaybackAfterReload, usePlayer } from '@/state/player';
@@ -46,7 +49,10 @@ export function AppShell() {
   useEffect(() => startUpdateChannel(), []);
   // After "Update Now" reloaded the page: the same queue, track and second as before.
   useEffect(() => restorePlaybackAfterReload(), []);
+  // Desktop Native Messaging & YouTube Music Connected Mode monitor + network status.
+  useEffect(() => startDesktopConnectionMonitor(), []);
   const extension = useExtension();
+  const online = useDesktopConnection((s) => s.online);
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
   const fullScreen = useUi((s) => s.fullScreen);
@@ -55,7 +61,15 @@ export function AppShell() {
   const siteAmbientActive = isPlaying && !!artworkUrl && !fullScreen;
 
   let banner = null;
-  if (mobile) {
+  if (!online) {
+    banner = (
+      <Banner
+        title="You’re offline."
+        detail="Your local Hello Music interface and saved preferences remain available. Connect to the internet for music streaming and YouTube Music sync."
+        action={null}
+      />
+    );
+  } else if (mobile) {
     banner = (
       <Banner
         title="Hello Music is better in the app."
@@ -69,7 +83,7 @@ export function AppShell() {
         }
       />
     );
-  } else if (extension.state === 'missing' && !bannerDismissed) {
+  } else if (!isTauriDesktop() && extension.state === 'missing' && !bannerDismissed) {
     banner = (
       <Banner
         title="Play YouTube Music with the Hello Music extension."
@@ -117,6 +131,7 @@ export function AppShell() {
         </Suspense>
       )}
       <UpdateDialog />
+      <DesktopSetupModal />
     </div>
   );
 }

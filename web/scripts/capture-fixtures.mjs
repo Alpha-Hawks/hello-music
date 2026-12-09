@@ -229,8 +229,6 @@ async function lyrics() {
     'https://lyricsplus.atomix.one',
     'https://lyricsplus.binimum.org',
     'https://lyricsplus.prjktla.workers.dev',
-    'https://lyricsplus-seven.vercel.app',
-    'https://lyrics-plus-backend.vercel.app',
   ]) {
     const name = new URL(host).hostname;
     const r = await capture(`lyrics/lyricsplus-${name}.json`, q(`${host}/v2/lyrics/get`, {

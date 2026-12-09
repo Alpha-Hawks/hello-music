@@ -6,6 +6,8 @@
  * never cookies or tokens.
  */
 
+import type { YtmPlaybackCommand, YtmTabTrackState } from './nativeProtocol';
+
 /** Bumped on any breaking change to an envelope or a method's shape. */
 export const BRIDGE_PROTOCOL = 1;
 
@@ -16,7 +18,7 @@ export const BRIDGE_CHANNEL = 'hellomusic-bridge';
 export const EVENTS_PORT = 'hellomusic-events';
 
 /** What the installed extension can do; `ping` reports it. */
-export type Capability = 'yt' | 'yt.auth' | 'yt.stats' | 'addon' | 'lyrics' | 'spotify' | 'discord';
+export type Capability = 'yt' | 'yt.auth' | 'yt.stats' | 'ytm' | 'addon' | 'lyrics' | 'spotify' | 'discord';
 
 export type BrowserFamily = 'chromium' | 'firefox';
 
@@ -158,11 +160,22 @@ export interface DiscordNowPlaying {
   playbackRate: number;
 }
 
+/** Desktop host connection state as observed by the Chrome Extension over Native Messaging. */
+export interface DesktopHostStatus {
+  nativeHostConnected: boolean;
+  desktopRunning: boolean;
+  hostVersion: string | null;
+  appVersion: string | null;
+  problem: string | null;
+}
+
 /** Pushed by the extension over the event channel (`Bridge.subscribe`). */
 export type BridgeEvent =
   | { event: 'yt.authState'; data: YtAuthState }
   | { event: 'spotify.authState'; data: SpotifyAuthState }
-  | { event: 'discord.state'; data: DiscordState };
+  | { event: 'discord.state'; data: DiscordState }
+  | { event: 'ytm.state'; data: YtmTabTrackState }
+  | { event: 'desktop.status'; data: DesktopHostStatus };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {
@@ -225,6 +238,13 @@ export interface BridgeMethods {
     params: { track: DiscordNowPlaying | null; options: DiscordPresenceOptions };
     result: Record<string, never>;
   };
+  /** Live YouTube Music tab state & playback control (Desktop Connected Mode & Extension Popup). */
+  'ytm.getState': { params: Record<string, never>; result: YtmTabTrackState };
+  'ytm.command': { params: YtmPlaybackCommand; result: { ok: boolean } };
+  /** Native Messaging status & safe Desktop App launch from the Chrome Extension popup. */
+  'desktop.status': { params: Record<string, never>; result: DesktopHostStatus };
+  'desktop.launch': { params: Record<string, never>; result: { launched: boolean; error?: string } };
+  'desktop.reconnect': { params: Record<string, never>; result: DesktopHostStatus };
 }
 
 export type BridgeMethod = keyof BridgeMethods;

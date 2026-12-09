@@ -1,28 +1,26 @@
-/** The web player's production origin. */
+/** The desktop/product homepage URL (manifest homepage_url requires https/http). */
 export const PRODUCTION_ORIGIN = 'https://hellomusic.in';
 
-/** The same site at its Cloudflare Pages address (the production branch's deploy). */
-const PAGES_ORIGIN = 'https://hellomusic-8bw.pages.dev';
+/** Tauri 2 Windows WebView2 local origins. */
+export const TAURI_HTTP_ORIGIN = 'http://tauri.localhost';
+export const TAURI_HTTPS_ORIGIN = 'https://tauri.localhost';
 
-/** The Netlify deploy origin. */
-const NETLIFY_ORIGIN = 'https://hello-music.netlify.app';
-
-/** The Vite dev server (web/app/vite.config.ts pins the port). */
+/** The local Vite dev server (web/app/vite.config.ts pins port 5173). */
 const DEV_ORIGIN = 'http://localhost:5173';
 
 /**
- * The web app origins this extension serves. Every message is checked against
- * this list, and it becomes externally_connectable (Chromium), the relay's
- * content-script matches (Firefox) and the DNR rules' initiatorDomains.
- *
- * hellomusic.in, its pages.dev / netlify.app addresses always, and the dev server too except in a store build
- * (HELLOMUSIC_STORE_BUILD=1), so a published extension never answers a page on
- * localhost. HELLOMUSIC_SITE_ORIGINS (comma-separated) replaces the list. The
- * first origin is the one the popup and homepage_url link to.
+ * Local and desktop origins the extension serves directly in addition to the
+ * primary Chrome Native Messaging bridge (`com.hellomusic.desktop`).
+ * Does not depend on any Netlify, Vercel, or cloud-hosted deployment URLs.
  */
 export const SITE_ORIGINS: string[] = (
   process.env.HELLOMUSIC_SITE_ORIGINS ??
-  [PRODUCTION_ORIGIN, PAGES_ORIGIN, NETLIFY_ORIGIN, ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
+  [
+    PRODUCTION_ORIGIN,
+    TAURI_HTTP_ORIGIN,
+    TAURI_HTTPS_ORIGIN,
+    ...(process.env.HELLOMUSIC_STORE_BUILD === '1' ? [] : [DEV_ORIGIN]),
+  ].join(',')
 )
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))

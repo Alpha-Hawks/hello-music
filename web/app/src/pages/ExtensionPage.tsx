@@ -5,6 +5,8 @@ import { SiDiscord, SiSpotify, SiYoutubemusic } from 'react-icons/si';
 import type { Capability } from '@hellomusic/shared/bridge';
 import { PageHeader } from '@/components/PageHeader';
 import { config } from '@/config';
+import { isTauriDesktop, openBundledExtensionFolder } from '@/desktop/tauriClient';
+import { useDesktopConnection } from '@/desktop/useDesktopConnection';
 import { useExtension, type ExtensionStatus } from '@/extension/useExtension';
 import { downloadUrl, useExtensionUpdate, usePublishedExtension, type PublishedExtension } from '@/extension/useExtensionUpdate';
 import { useYtAuth, type YtAuthStatus } from '@/extension/useYtAuth';
@@ -111,6 +113,10 @@ export default function ExtensionPage() {
   const update = useExtensionUpdate();
   const DOWNLOADS = downloadsFor(usePublishedExtension());
   const auth = useYtAuth();
+  const desktopConnected = useDesktopConnection((s) => s.extensionConnected);
+  const nativeHostRegistered = useDesktopConnection((s) => s.nativeHostRegistered);
+  const ytm = useDesktopConnection((s) => s.ytm);
+  const setSetupOpen = useDesktopConnection((s) => s.setSetupOpen);
   const [chosen, setChosen] = useState<Browser | null>(null);
   const [updating, setUpdating] = useState(false);
   const downloads = [...DOWNLOADS].sort((a, b) => Number(b.browser === currentBrowser) - Number(a.browser === currentBrowser));
@@ -150,10 +156,53 @@ export default function ExtensionPage() {
             <div className={settingsUi.row}>
               <span>Connection</span>
               <span className={settingsUi.value}>
-                {status.extension.bridge.transport === 'external' ? 'Direct' : 'Page relay'} ·{' '}
-                {status.extension.info.browser === 'firefox' ? 'Firefox' : 'Chromium'}
+                {status.extension.bridge.transport === 'native'
+                  ? desktopConnected
+                    ? 'Native Messaging · Named Pipe'
+                    : 'Standalone Mode (Local)'
+                  : status.extension.bridge.transport === 'external'
+                    ? 'Direct'
+                    : 'Page relay'}{' '}
+                · {status.extension.info.browser === 'firefox' ? 'Firefox' : 'Chromium'}
               </span>
             </div>
+          )}
+          {isTauriDesktop() && (
+            <>
+              <div className={settingsUi.row}>
+                <span>Native Messaging Host</span>
+                <span className={settingsUi.value}>
+                  {nativeHostRegistered ? 'Registered (com.hellomusic.desktop)' : 'Not registered'}
+                </span>
+              </div>
+              <div className={settingsUi.row}>
+                <span>YouTube Music Tab</span>
+                <span className={settingsUi.value}>
+                  {!desktopConnected
+                    ? 'Extension disconnected'
+                    : !ytm.available
+                      ? 'Unavailable (open music.youtube.com)'
+                      : ytm.title
+                        ? `${ytm.playbackState === 'playing' ? 'Playing' : 'Paused'} · ${ytm.title}`
+                        : 'Open · Idle'}
+                </span>
+              </div>
+              <div className={settingsUi.row}>
+                <span>First-Launch Setup</span>
+                <span className={settingsUi.value}>
+                  <button type="button" className={settingsUi.inlineButton} onClick={() => setSetupOpen(true)}>
+                    Open Setup Guide
+                  </button>
+                  <button
+                    type="button"
+                    className={`${settingsUi.inlineButton} ml-2`}
+                    onClick={() => void openBundledExtensionFolder().catch(() => undefined)}
+                  >
+                    Open Extension Folder
+                  </button>
+                </span>
+              </div>
+            </>
           )}
         </section>
         {update.state === 'available' && (
