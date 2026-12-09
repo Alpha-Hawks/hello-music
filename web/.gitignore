@@ -5,3 +5,6 @@ dist/
 *.tsbuildinfo
 .env.local
 .env.*.local
+
+# Built extension zips (web/extension: pnpm package)
+app/public/downloads/

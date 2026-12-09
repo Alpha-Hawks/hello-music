@@ -3,8 +3,7 @@
   "services": {
     "backend": {
       "root": "backend",
-      "runtime": "go",
-      "entrypoint": "main.go"
+      "runtime": "go"
     },
     "app": {
       "root": "web/app",
@@ -38,18 +37,6 @@
     },
     {
       "source": "/healthz",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/__proxy/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/__bridge",
       "destination": {
         "service": "backend"
       }
