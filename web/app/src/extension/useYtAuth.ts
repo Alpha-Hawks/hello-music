@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { DetectedExtension, YtAuthState } from '@hellomusic/shared/bridge';
 import { queryClient } from '@/lib/queryClient';
-import { extensionQueryKey, useExtension } from './useExtension';
+import { ensureExtension, extensionQueryKey, useExtension } from './useExtension';
 
 /**
  * Who YouTube requests act as (prompt §5.3). The extension owns the session;
@@ -62,7 +62,7 @@ function resetMusic(): void {
 function adopt(state: YtAuthState): void {
   queryClient.setQueryData(ytAuthQueryKey, state);
   const identity = identityOf(state);
-  if (lastIdentity !== null && identity !== lastIdentity) {
+  if (identity !== (lastIdentity ?? 'anonymous')) {
     // Loaded on demand: the resolver pulls in BotGuard, which the shell shouldn't.
     void import('@/playback/youtube/resolver').then((m) => m.onSessionChanged());
   }
@@ -71,18 +71,24 @@ function adopt(state: YtAuthState): void {
 }
 
 async function readAuth(refresh: boolean): Promise<YtAuthState> {
-  const extension = detected();
+  const extension = detected() ?? (await ensureExtension().catch(() => null));
   if (!extension || !supportsAuth(extension)) return SIGNED_OUT;
   const state = await extension.bridge.call('yt.authState', { refresh }, { timeoutMs: 20_000 });
   adopt(state);
   return state;
 }
 
-/** Waits for the extension and the first auth read, so the first browse request already knows who is asking. */
-export async function ensureYtAuth(): Promise<YtAuthState> {
-  const cached = queryClient.getQueryData<YtAuthState>(ytAuthQueryKey);
-  if (cached) return cached;
-  return queryClient.fetchQuery({ queryKey: ytAuthQueryKey, queryFn: () => readAuth(false), staleTime: 30_000 });
+/** Waits for the extension and the first auth read, so the first browse/play request already knows who is asking. */
+export async function ensureYtAuth(refresh = false): Promise<YtAuthState> {
+  if (!refresh) {
+    const cached = queryClient.getQueryData<YtAuthState>(ytAuthQueryKey);
+    if (cached) return cached;
+  }
+  return queryClient.fetchQuery({
+    queryKey: ytAuthQueryKey,
+    queryFn: () => readAuth(refresh),
+    staleTime: refresh ? 0 : 30_000,
+  });
 }
 
 export type YtAuthStatus = { state: 'checking' } | { state: 'unavailable' } | { state: 'ready'; auth: YtAuthState };

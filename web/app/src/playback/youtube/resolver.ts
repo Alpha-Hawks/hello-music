@@ -1,6 +1,7 @@
 import type { ApiResponse, Innertube, YT } from 'youtubei.js/web';
 import { trackLog } from '../trackLog';
 import { botguard } from './botguard';
+import { resetSignedInnertube } from './innertube';
 
 /**
  * Which identity asks YouTube for a track, in order (prompt §5.2 step 5,
@@ -11,16 +12,17 @@ import { botguard } from './botguard';
  * request (text/plain, Chrome UA, 2026-10-15): VISIONOS, YTMUSIC (YouTube.js's
  * name for WEB_REMIX), WEB and MWEB all answer OK with a SABR URL; TV answers
  * "The page needs to be reloaded" and WEB_EMBEDDED "This video is unavailable",
- * so those two are left out. googlevideo's own SABR example uses VISIONOS.
+ * so those two are left out. ANDROID_VR acts as a final non-WebPO fallback.
  */
-export const CLIENT_ORDER = ['VISIONOS', 'YTMUSIC', 'WEB', 'MWEB'] as const;
+export const CLIENT_ORDER = ['VISIONOS', 'YTMUSIC', 'WEB', 'MWEB', 'ANDROID_VR'] as const;
 export type PlayerClientName = (typeof CLIENT_ORDER)[number];
 
 /**
  * The BotGuard (WebPO) clients. As on Android (PoTokenGenerator /
  * InnerTubeX's WEB_BOTGUARD provider), they get two tokens: one bound to the
- * session's visitor data for the player request, and one bound to the
- * videoId for the stream. VISIONOS is not one of them.
+ * session's visitor data (or datasyncId when signed in) for the player request,
+ * and one bound to the videoId for the stream. VISIONOS and ANDROID_VR are not
+ * WebPO clients.
  */
 const WEBPO_CLIENTS: ReadonlySet<PlayerClientName> = new Set(['YTMUSIC', 'WEB', 'MWEB']);
 
@@ -28,16 +30,29 @@ export function usesWebPo(client: PlayerClientName): boolean {
   return WEBPO_CLIENTS.has(client);
 }
 
-/** The player-request token for [client], or undefined for a client that doesn't take one. */
-async function playerRequestToken(yt: Innertube, client: PlayerClientName): Promise<string | undefined> {
+/**
+ * The player-request token for [client], or undefined for a client that doesn't take one.
+ * Signed-in requests MUST bind WebPO tokens to the active account's `datasyncId` (never an
+ * anonymous visitorData, which causes YouTube to reject authenticated `/player` calls).
+ */
+async function playerRequestToken(
+  yt: Innertube,
+  client: PlayerClientName,
+  signed = false,
+): Promise<string | undefined> {
   if (!WEBPO_CLIENTS.has(client)) return undefined;
+  if (signed) {
+    const datasyncId = (yt as { __datasyncId?: string }).__datasyncId;
+    if (!datasyncId) return undefined;
+    return botguard.mint(datasyncId);
+  }
   const visitorData = yt.session.context.client.visitorData;
   if (!visitorData) return undefined;
   return botguard.mint(decodeURIComponent(visitorData));
 }
 
 /** StreamResolver: how many clients are worth trying for one track. */
-export const CLIENT_ATTEMPTS = 4;
+export const CLIENT_ATTEMPTS = 5;
 /** InnerTubeXResolver.EXCLUDE_MS: a client that refused a track sits out for this long. */
 const EXCLUDE_MS = 10 * 60_000;
 /** StreamResolver.UNPLAYABLE_TTL_MS: a settled "no" isn't asked again for this long. */
@@ -118,11 +133,17 @@ export function excludeClient(videoId: string, client: PlayerClientName, why: st
 export const DEBUG_CLIENTS_KEY = 'hellomusic:debug:clients';
 
 function clientOrder(): readonly PlayerClientName[] {
-  const forced = localStorage.getItem(DEBUG_CLIENTS_KEY)
-    ?.split(',')
-    .map((c) => c.trim())
-    .filter((c): c is PlayerClientName => (CLIENT_ORDER as readonly string[]).includes(c));
-  return forced?.length ? forced : CLIENT_ORDER;
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage?.getItem !== 'function') return CLIENT_ORDER;
+    const forced = localStorage
+      .getItem(DEBUG_CLIENTS_KEY)
+      ?.split(',')
+      .map((c) => c.trim())
+      .filter((c): c is PlayerClientName => (CLIENT_ORDER as readonly string[]).includes(c));
+    return forced?.length ? forced : CLIENT_ORDER;
+  } catch {
+    return CLIENT_ORDER;
+  }
 }
 
 /**
@@ -131,7 +152,7 @@ function clientOrder(): readonly PlayerClientName[] {
  * way (WEB_REMIX with cookies, InnerTubeX). VISIONOS follows in case the
  * session is honoured there too.
  */
-const SIGNED_ORDER: readonly PlayerClientName[] = ['YTMUSIC', 'WEB', 'VISIONOS'];
+const SIGNED_ORDER: readonly PlayerClientName[] = ['YTMUSIC', 'WEB', 'MWEB', 'VISIONOS', 'ANDROID_VR'];
 
 export function clientsFor(videoId: string, signed = false): PlayerClientName[] {
   const entries = excluded.get(keyOf(videoId, signed));
@@ -146,6 +167,7 @@ export function clientsFor(videoId: string, signed = false): PlayerClientName[] 
 export function onSessionChanged() {
   unplayable.clear();
   excluded.clear();
+  resetSignedInnertube();
 }
 
 // ---- The player request ------------------------------------------------------
@@ -165,8 +187,9 @@ export async function playerRequest(
   videoId: string,
   client: PlayerClientName,
   reloadPlaybackContext?: unknown,
+  signed = Boolean((yt.session as { logged_in?: boolean }).logged_in),
 ): Promise<ApiResponse> {
-  const poToken = await playerRequestToken(yt, client);
+  const poToken = await playerRequestToken(yt, client, signed);
   return yt.actions.execute('/player', {
     ...(poToken && { serviceIntegrityDimensions: { poToken } }),
     videoId,
@@ -182,6 +205,12 @@ export async function playerRequest(
 
 /** Why a playability status is a verdict on the track rather than on the client, or null if it isn't. */
 const AGE_GATE = /confirm your age|age-restricted|inappropriate for some users|sign in to confirm your age/;
+const BOT_OR_LOGIN_GATE = /sign in to confirm|not a bot|login required|confirm you.re not a bot/;
+
+export function isAuthOrAgeGate(status: string | undefined, reason: string | undefined): boolean {
+  const text = (reason ?? '').toLowerCase();
+  return status === 'LOGIN_REQUIRED' || AGE_GATE.test(text) || BOT_OR_LOGIN_GATE.test(text);
+}
 
 function permanentReason(status: string | undefined, reason: string | undefined, signedIn: boolean): string | null {
   const text = (reason ?? '').toLowerCase();
@@ -189,6 +218,9 @@ function permanentReason(status: string | undefined, reason: string | undefined,
     return signedIn
       ? 'YouTube won’t serve this age-restricted track to this account. Check the account’s age is verified on YouTube.'
       : 'This track is age-restricted. Sign in to YouTube Music in this browser to play it.';
+  }
+  if (!signedIn && (status === 'LOGIN_REQUIRED' || BOT_OR_LOGIN_GATE.test(text))) {
+    return 'Sign in to YouTube Music in the Hello Music extension to play this track.';
   }
   if (/country|region/.test(text)) return 'This track isn’t available in your country';
   if (/private/.test(text)) return 'This track is private';
@@ -216,15 +248,23 @@ export async function resolvePlayer(
   if (known) throw new UnplayableError(known.reason, known.ageGated);
 
   const { Utils, YT } = await import('youtubei.js/web');
-  const candidates = clientsFor(videoId, signed).filter((c) => !skip.has(c)).slice(0, CLIENT_ATTEMPTS);
+  let candidates = clientsFor(videoId, signed).filter((c) => !skip.has(c)).slice(0, CLIENT_ATTEMPTS);
+  // Never permanently strand a track with "No YouTube client would play this track"
+  // if previous attempts excluded every client: reset stale exclusions for this track
+  // while still honouring `skip` within the current load loop.
+  if (candidates.length === 0) {
+    excluded.delete(keyOf(videoId, signed));
+    candidates = clientsFor(videoId, signed).filter((c) => !skip.has(c)).slice(0, CLIENT_ATTEMPTS);
+  }
   let lastReason = 'No YouTube client would play this track';
   let permanent: string | null = null;
   let ageGated = false;
+  let sawTransientAuthGate = false;
 
   for (const client of candidates) {
     const started = performance.now();
     try {
-      const response = await playerRequest(yt, videoId, client);
+      const response = await playerRequest(yt, videoId, client, undefined, signed);
       const info = new YT.VideoInfo([response], yt.actions, Utils.generateRandomString(16));
       const status = info.playability_status?.status;
       const ms = Math.round(performance.now() - started);
@@ -236,10 +276,14 @@ export async function resolvePlayer(
       }
       const reason = info.playability_status?.reason ?? (status === 'OK' ? 'no audio stream in the response' : status ?? 'no status');
       lastReason = reason;
+      const authGate = isAuthOrAgeGate(status, reason);
+      if (authGate) {
+        ageGated = true;
+        if (BOT_OR_LOGIN_GATE.test(reason.toLowerCase())) sawTransientAuthGate = true;
+      }
       const verdict = permanentReason(status, reason, signed);
       if (verdict) {
         permanent = verdict;
-        ageGated ||= AGE_GATE.test(reason.toLowerCase());
       }
       excludeClient(videoId, client, `${status}: ${reason} (${ms}ms)`, signed);
     } catch (error) {
@@ -249,8 +293,15 @@ export async function resolvePlayer(
   }
 
   if (permanent) {
-    rememberUnplayable(videoId, signed, permanent, ageGated);
+    // Do not cache auth/bot-gate refusals for 10 minutes so connecting YouTube Music
+    // or retrying immediately re-asks YouTube instead of replaying a cached block.
+    if (!ageGated && !sawTransientAuthGate) {
+      rememberUnplayable(videoId, signed, permanent, ageGated);
+    }
     throw new UnplayableError(permanent, ageGated);
+  }
+  if (ageGated) {
+    throw new UnplayableError(lastReason, true);
   }
   throw new Error(lastReason);
 }

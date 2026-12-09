@@ -26,14 +26,126 @@ export function getInnertube(): Promise<Innertube> {
  * like the anonymous instance's. The page never holds a cookie, so YouTube.js
  * is told it is signed in rather than given one.
  */
+interface SignedInnertube extends Innertube {
+  __datasyncId?: string;
+}
+
 let signedInstance: Promise<Innertube> | null = null;
+
+/** Resets the cached signed-in InnerTube instance whenever the active YouTube account or channel changes. */
+export function resetSignedInnertube(): void {
+  signedInstance = null;
+}
+
+type Json = Record<string, unknown>;
+
+function findObjects(root: unknown, key: string, out: Json[] = []): Json[] {
+  if (Array.isArray(root)) {
+    for (const item of root) findObjects(item, key, out);
+  } else if (root && typeof root === 'object') {
+    for (const [k, v] of Object.entries(root)) {
+      if (k === key && v && typeof v === 'object' && !Array.isArray(v)) out.push(v as Json);
+      else findObjects(v, key, out);
+    }
+  }
+  return out;
+}
+
+function findFirstString(root: unknown, key: string): string | null {
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      const hit = findFirstString(item, key);
+      if (hit) return hit;
+    }
+  } else if (root && typeof root === 'object') {
+    for (const [k, v] of Object.entries(root)) {
+      if (k === key && typeof v === 'string' && v) return v;
+      const hit = findFirstString(v, key);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
+ * Hydrates the signed-in InnerTube session with the active YouTube account's real
+ * `visitorData`, `datasyncId` (required for signed-in WebPO tokens), and brand-channel
+ * `onBehalfOfUser` (`pageId`), replacing the anonymous `/sw.js_data` visitorData so
+ * signed-in `/player` requests are never tainted by a bot-flagged anonymous visitor ID.
+ */
+async function hydrateSignedSession(yt: SignedInnertube): Promise<void> {
+  // Remove the anonymous visitorData immediately so it can never leak onto signed-in requests.
+  delete yt.session.context.client.visitorData;
+
+  const auth = await ensureYtAuth().catch(() => null);
+  const rawPage = auth?.active?.id.split(':')[1] ?? null;
+  const activePageId = rawPage && rawPage !== 'own' ? rawPage : null;
+  if (activePageId) {
+    yt.session.context.user ??= { enableSafetyMode: false, lockedSafetyMode: false };
+    yt.session.context.user.onBehalfOfUser = activePageId;
+  } else if (yt.session.context.user) {
+    delete yt.session.context.user.onBehalfOfUser;
+  }
+
+  const payload = JSON.stringify({
+    context: {
+      client: {
+        clientName: 'WEB_REMIX',
+        clientVersion: '1.20251006.03.00',
+        hl: yt.session.context.client.hl || 'en',
+        gl: yt.session.context.client.gl || 'US',
+      },
+      user: activePageId ? { onBehalfOfUser: activePageId } : {},
+    },
+  });
+
+  try {
+    const res = await signedFetch('https://music.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Youtube-Client-Name': '67',
+        'X-Youtube-Client-Version': '1.20251006.03.00',
+      },
+      body: payload,
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as Json;
+    const visitorData = findFirstString(data.responseContext, 'visitorData');
+    if (visitorData) {
+      yt.session.context.client.visitorData = visitorData;
+    }
+
+    const items = findObjects(data, 'accountItem');
+    const matchedByActive = auth?.active
+      ? items.find((item) => (findFirstString(item, 'pageId') ?? null) === activePageId)
+      : undefined;
+    const selected = matchedByActive ?? items.find((item) => item.isSelected === true) ?? items[0];
+    const rawDatasync = findFirstString(selected ?? data, 'datasyncIdToken');
+    if (rawDatasync) {
+      const [first, second] = rawDatasync.split('||');
+      const effectiveDatasync = (first && first.trim()) || (second && second.trim()) || null;
+      if (effectiveDatasync) yt.__datasyncId = effectiveDatasync;
+    }
+    if (!auth?.active) {
+      const pageId = selected ? findFirstString(selected, 'pageId') : null;
+      if (pageId) {
+        yt.session.context.user ??= { enableSafetyMode: false, lockedSafetyMode: false };
+        yt.session.context.user.onBehalfOfUser = pageId;
+      }
+    }
+  } catch (error) {
+    trackLog.w(`Signed session hydration skipped: ${String(error)}`);
+  }
+}
 
 export function getSignedInnertube(): Promise<Innertube> {
   signedInstance ??= create(signedFetch).then(
-    (yt) => {
-      // Lifts YouTube.js's "must be signed in" checks (library pages). With
-      // no cookie and no OAuth token it adds no credentials of its own.
+    async (yt) => {
+      // Lifts YouTube.js's "must be signed in" checks (library pages) and hydrates
+      // authenticated visitorData, datasyncId, and brand-channel onBehalfOfUser.
       yt.session.logged_in = true;
+      await hydrateSignedSession(yt as SignedInnertube);
       return yt;
     },
     (error: unknown) => {
@@ -160,10 +272,20 @@ async function signedFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   if (!bridge) throw new Error('Signed-in requests need the Hello Music extension');
   const method = (init?.method ?? request?.method ?? 'GET').toUpperCase() as 'GET' | 'POST';
   const headers: Record<string, string> = {};
-  new Headers(init?.headers ?? request?.headers).forEach((value, key) => (headers[key] = value));
+  new Headers(init?.headers ?? request?.headers).forEach((value, key) => {
+    // Drop empty X-Goog-Visitor-Id headers so YouTube never sees a malformed visitor header.
+    if (key.toLowerCase() === 'x-goog-visitor-id' && !value.trim()) return;
+    headers[key] = value;
+  });
   let body = init?.body ?? undefined;
   if (body === undefined && request && method !== 'GET') body = await request.text();
   if (body != null && typeof body !== 'string') body = await new Response(body).text();
+
+  // Route WEB_REMIX (YTMUSIC) /player and /next calls to music.youtube.com so they match
+  // the YouTube Music SAPISIDHASH origin and music.youtube.com session cookies.
+  if (typeof body === 'string' && url.hostname === 'www.youtube.com' && body.includes('"WEB_REMIX"')) {
+    url.hostname = 'music.youtube.com';
+  }
 
   const response = await bridge.call(
     'yt.fetch',

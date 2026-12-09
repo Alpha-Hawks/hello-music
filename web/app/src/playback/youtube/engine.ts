@@ -4,8 +4,8 @@ import shaka from 'shaka-player/dist/shaka-player.compiled';
 import { Constants, Utils, YT, type Innertube } from 'youtubei.js/web';
 import { timed, trackLog } from '../trackLog';
 import { botguard } from './botguard';
-import { ytAuthSnapshot } from '@/extension/useYtAuth';
-import { getInnertube, getSignedInnertube } from './innertube';
+import { ensureYtAuth, ytAuthSnapshot } from '@/extension/useYtAuth';
+import { getInnertube, getSignedInnertube, resetSignedInnertube } from './innertube';
 import {
   CLIENT_ATTEMPTS,
   usesWebPo,
@@ -179,6 +179,20 @@ export class YouTubeEngine {
     await botguard.init().catch((error: unknown) => trackLog.w(`BotGuard warm-up failed: ${String(error)}`));
   }
 
+  private async preferredSession(videoId: string): Promise<{ yt: Innertube; signed: boolean }> {
+    const auth = await ensureYtAuth().catch(() => ytAuthSnapshot());
+    if (auth.signedIn) {
+      try {
+        const signedYt = await timed('signed-in InnerTube session', videoId, getSignedInnertube);
+        return { yt: signedYt, signed: true };
+      } catch (error) {
+        trackLog.w(`Signed InnerTube unavailable, falling back to anonymous: ${describe(error)}`, videoId);
+      }
+    }
+    this.yt ??= await timed('InnerTube session', videoId, getInnertube);
+    return { yt: this.yt, signed: false };
+  }
+
   /**
    * Loads [videoId] and starts it at [startSec]. Resolves once audio is
    * actually flowing; rejects with [UnplayableError] for a settled "no",
@@ -191,33 +205,68 @@ export class YouTubeEngine {
     trackLog.i(`loading at ${startSec.toFixed(1)}s`, videoId);
     try {
       const player = await this.ensurePlayer();
-      this.yt ??= await timed('InnerTube session', videoId, getInnertube);
       void botguard.init().catch((error: unknown) => trackLog.w(`BotGuard init failed: ${String(error)}`, videoId));
 
       const skip = new Set<PlayerClientName>();
       let lastError: unknown = null;
-      let yt = this.yt;
-      let signed = false;
+      let { yt, signed } = await this.preferredSession(videoId);
+      let switchedSession = false;
+      let refreshedSignedSession = false;
       for (let attempt = 0; attempt < CLIENT_ATTEMPTS; attempt++) {
         let resolved: ResolvedPlayer;
         try {
           resolved = await timed('player request', videoId, () => resolvePlayer(yt, videoId, skip, signed));
         } catch (error) {
-          // An age gate is a verdict on the visitor, not the track: ask again
-          // as the signed-in user, through the extension (prompt §5.3).
-          if (!(error instanceof UnplayableError && error.ageGated) || signed || !ytAuthSnapshot().signedIn) throw error;
-          trackLog.i('age-restricted; asking again signed in', videoId);
-          yt = await timed('signed-in InnerTube session', videoId, getSignedInnertube);
-          signed = true;
-          skip.clear();
-          attempt = -1;
-          continue;
+          const isAuthGate =
+            (error instanceof UnplayableError && error.ageGated) ||
+            /sign in|not a bot|login_required|age-restricted|confirm your age/i.test(describe(error));
+
+          if (!signed && !switchedSession && isAuthGate) {
+            const refreshed = await ensureYtAuth(true).catch(() => ytAuthSnapshot());
+            if (refreshed.signedIn) {
+              trackLog.i('auth/age gate encountered; retrying signed in', videoId);
+              yt = await timed('signed-in InnerTube session', videoId, getSignedInnertube);
+              signed = true;
+              switchedSession = true;
+              skip.clear();
+              attempt = -1;
+              continue;
+            }
+          }
+
+          if (signed && isAuthGate && !refreshedSignedSession) {
+            // Re-sync the active extension account/channel once in case cookies or brand channel changed.
+            refreshedSignedSession = true;
+            const refreshed = await ensureYtAuth(true).catch(() => ytAuthSnapshot());
+            if (refreshed.signedIn) {
+              trackLog.i('refreshing signed-in InnerTube session after auth/age gate', videoId);
+              resetSignedInnertube();
+              yt = await timed('signed-in InnerTube session (refreshed)', videoId, getSignedInnertube);
+              skip.clear();
+              attempt = -1;
+              continue;
+            }
+          }
+
+          if (signed && !switchedSession && !isAuthGate) {
+            // Non-age-gated failure across signed-in clients: try anonymous clients once as fallback.
+            trackLog.i('signed-in clients failed; trying anonymous fallback', videoId);
+            this.yt ??= await timed('InnerTube session', videoId, getInnertube);
+            yt = this.yt;
+            signed = false;
+            switchedSession = true;
+            skip.clear();
+            attempt = -1;
+            continue;
+          }
+
+          throw error;
         }
         this.checkCurrent(generation);
         try {
           const track = await this.startStream(player, resolved, startSec, autoplay, generation);
           trackLog.i(
-            `playing via ${track.client}, ${track.format}, first audio after ${Math.round(performance.now() - started)}ms`,
+            `playing via ${track.client}${resolved.signed ? ' (signed in)' : ''}, ${track.format}, first audio after ${Math.round(performance.now() - started)}ms`,
             videoId,
           );
           return track;
@@ -491,13 +540,22 @@ export class YouTubeEngine {
     }
     let resolved = this.videoResolvedCache.get(targetVideoId) ?? null;
     if (!resolved) {
-      this.yt ??= await getInnertube();
+      const { yt, signed } = await this.preferredSession(targetVideoId);
       try {
-        resolved = await resolvePlayer(this.yt, targetVideoId, new Set(), false);
+        resolved = await resolvePlayer(yt, targetVideoId, new Set(), signed);
       } catch (error) {
-        if (error instanceof UnplayableError && error.ageGated && ytAuthSnapshot().signedIn) {
-          const signedYt = await getSignedInnertube();
-          resolved = await resolvePlayer(signedYt, targetVideoId, new Set(), true).catch(() => null);
+        const isAuthGate =
+          (error instanceof UnplayableError && error.ageGated) ||
+          /sign in|not a bot|login_required|age-restricted|confirm your age/i.test(describe(error));
+        if (!signed && isAuthGate) {
+          const refreshed = await ensureYtAuth(true).catch(() => ytAuthSnapshot());
+          if (refreshed.signedIn) {
+            const signedYt = await getSignedInnertube();
+            resolved = await resolvePlayer(signedYt, targetVideoId, new Set(), true).catch(() => null);
+          }
+        } else if (signed && !isAuthGate) {
+          this.yt ??= await getInnertube();
+          resolved = await resolvePlayer(this.yt, targetVideoId, new Set(), false).catch(() => null);
         } else {
           resolved = null;
         }
