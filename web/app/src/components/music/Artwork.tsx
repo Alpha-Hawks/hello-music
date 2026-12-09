@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { isTauriDesktop } from '@/desktop/tauriClient';
 import { artworkCandidates, isYtPlaceholder } from '@/lib/artwork';
 import { invalidateDecodedArtwork } from '@/lib/artworkCache';
 import { cachedLetterboxCrop, cropTransformStyle, measureLetterboxCrop, type LetterboxCrop } from '@/lib/artworkCrop';
@@ -22,34 +23,50 @@ const frame = 'relative isolate w-full overflow-hidden';
  * baked-in letterbox removal, and fallback.
  * Renders edge-to-edge without black bezels or decorative borders.
  */
+/** Retries after every candidate failed: googleusercontent answers bursts (a whole Home page) with 429. */
+const RETRY_DELAYS_MS = [1500, 4000, 9000, 20000];
+
+/** The same image through the desktop app's in-process proxy, which isn't throttled like the WebView. */
+function desktopProxied(url: string): string {
+  return `http://hmproxy.localhost/proxy/${encodeURIComponent(url)}`;
+}
+
 export function Artwork({ src, displayWidth, aspect = 1, radius, className, eager }: ArtworkProps) {
-  const candidates = useMemo(() => artworkCandidates(src, displayWidth, aspect), [src, displayWidth, aspect]);
+  const candidates = useMemo(() => {
+    const direct = artworkCandidates(src, displayWidth, aspect);
+    // Inside the Windows app, a failed direct load gets a second chance through the proxy.
+    return isTauriDesktop() ? [...direct, ...direct.map(desktopProxied)] : direct;
+  }, [src, displayWidth, aspect]);
   const [index, setIndex] = useState(0);
   const [retry, setRetry] = useState(0);
-  const [loaded, setLoaded] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [crop, setCrop] = useState<LetterboxCrop | null>(() => cachedLetterboxCrop(candidates[0]));
 
   const url = candidates[index] ?? null;
+  const imgKey = url ? `${url}#${retry}` : null;
+  // Tied to the exact element that loaded, so a stale flag never hides (or shows) a new image.
+  const loaded = imgKey !== null && loadedKey === imgKey;
 
   useEffect(() => {
     setIndex(0);
     setRetry(0);
-    setLoaded(false);
     setCrop(cachedLetterboxCrop(candidates[0]));
-  }, [src, displayWidth, aspect, candidates]);
+  }, [candidates]);
 
   const advance = () => {
     if (url) {
       invalidateDecodedArtwork(url);
     }
     if (index + 1 < candidates.length) {
-      setLoaded(false);
-      setRetry(0);
       setCrop(cachedLetterboxCrop(candidates[index + 1]));
       setIndex((i) => i + 1);
-    } else if (retry === 0) {
-      // googleusercontent occasionally answers bursts with 429; retry once after a short pause.
-      setTimeout(() => setRetry(1), 1500);
+    } else if (retry < RETRY_DELAYS_MS.length) {
+      // Start the chain again after a pause, longer each time.
+      const delay = RETRY_DELAYS_MS[retry]!;
+      setTimeout(() => {
+        setIndex(0);
+        setRetry((r) => r + 1);
+      }, delay);
     }
   };
 
@@ -63,7 +80,7 @@ export function Artwork({ src, displayWidth, aspect = 1, radius, className, eage
     >
       {url && (
         <img
-          key={`${url}#${retry}`}
+          key={imgKey}
           className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-250 ease-in data-loaded:opacity-100"
           style={cropTransformStyle(crop, aspect)}
           data-loaded={loaded || undefined}
@@ -88,7 +105,7 @@ export function Artwork({ src, displayWidth, aspect = 1, radius, className, eage
                 if (detected) setCrop(detected);
               })
               .catch(() => undefined);
-            setLoaded(true);
+            setLoadedKey(imgKey);
           }}
           onError={advance}
         />
