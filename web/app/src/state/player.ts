@@ -1492,7 +1492,7 @@ function stopAllLocalStandaloneMedia(): void {
     const video = getVideoElement();
     video.pause();
     video.muted = true;
-    resetVideoForTrack(null);
+    resetVideoForTrack();
   }
 }
 

@@ -26,6 +26,8 @@ export type YtmPlaybackState = 'playing' | 'paused' | 'buffering' | 'idle';
 export interface YtmTabTrackState {
   /** True when at least one https://music.youtube.com tab is open in Chrome. */
   available: boolean;
+  /** True when the user is signed in to YouTube Music (detected via visible page UI, never cookies). */
+  userSignedIn?: boolean;
   /** Active YouTube Music tab ID in Chrome, or null when no tab is open. */
   tabId: number | null;
   /** YouTube track videoId (`?v=...`) when present, or null. */
@@ -55,6 +57,7 @@ export interface YtmTabTrackState {
 
 export const EMPTY_YTM_TAB_STATE: YtmTabTrackState = {
   available: false,
+  userSignedIn: false,
   tabId: null,
   videoId: null,
   title: '',

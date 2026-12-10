@@ -88,6 +88,7 @@ function pushYtmStateToNative(force = false): void {
   currentYtmState = pickBestTabState();
   const fingerprint = JSON.stringify({
     available: currentYtmState.available,
+    userSignedIn: Boolean(currentYtmState.userSignedIn),
     tabId: currentYtmState.tabId,
     videoId: currentYtmState.videoId,
     title: currentYtmState.title,
@@ -459,6 +460,15 @@ export function initNativeDesktopBridge(options: {
       if (preferredTabId === tabId) preferredTabId = null;
       pushYtmStateToNative(true);
     }
+  });
+
+  browser.runtime.onInstalled.addListener(() => {
+    connectNativeHost();
+    void refreshOpenYtmTabs();
+  });
+  browser.runtime.onStartup.addListener(() => {
+    connectNativeHost();
+    void refreshOpenYtmTabs();
   });
 
   connectNativeHost();

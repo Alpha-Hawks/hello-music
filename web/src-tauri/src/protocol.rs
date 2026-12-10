@@ -39,6 +39,8 @@ pub fn named_pipe_name() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct YtmTabTrackState {
     pub available: bool,
+    #[serde(default)]
+    pub user_signed_in: bool,
     pub tab_id: Option<i64>,
     pub video_id: Option<String>,
     pub title: String,
@@ -59,6 +61,7 @@ impl Default for YtmTabTrackState {
     fn default() -> Self {
         Self {
             available: false,
+            user_signed_in: false,
             tab_id: None,
             video_id: None,
             title: String::new(),

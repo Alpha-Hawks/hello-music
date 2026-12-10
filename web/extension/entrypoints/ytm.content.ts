@@ -130,10 +130,31 @@ function extractArtworkUrl(bar: Element | null): string | null {
   return upgradeExactArtworkUrl(barImg?.src);
 }
 
+function detectYoutubeMusicSignedIn(): boolean {
+  // Strictly UI/DOM-based detection (never reads cookies, tokens, or credentials):
+  // When signed out, YouTube Music renders a visible `a.sign-in-link` pointing to accounts.google.com/ServiceLogin.
+  // When signed in, YouTube Music renders the avatar button inside `ytmusic-settings-button`.
+  const signInLink = document.querySelector<HTMLAnchorElement>(
+    'ytmusic-nav-bar a.sign-in-link, a[href*="accounts.google.com/ServiceLogin"]',
+  );
+  if (signInLink && signInLink.offsetParent !== null) {
+    return false;
+  }
+  const avatarImg = document.querySelector<HTMLImageElement>(
+    'ytmusic-settings-button yt-img-shadow img#img, ytmusic-settings-button img',
+  );
+  if (avatarImg && Boolean(avatarImg.getAttribute('src'))) {
+    return true;
+  }
+  const accountBtn = document.querySelector('ytmusic-settings-button tp-yt-paper-icon-button[aria-label]');
+  return Boolean(accountBtn && !signInLink);
+}
+
 function readSnapshot(): Omit<YtmTabTrackState, 'tabId'> {
   const bar = document.querySelector('ytmusic-player-bar');
   const video = document.querySelector<HTMLVideoElement>('video.html5-main-video, video');
   const meta = navigator.mediaSession?.metadata;
+  const userSignedIn = detectYoutubeMusicSignedIn();
 
   const domTitle = bar?.querySelector('.title.ytmusic-player-bar')?.textContent?.trim() ?? '';
   const title = (meta?.title?.trim() || domTitle).trim();
@@ -169,6 +190,7 @@ function readSnapshot(): Omit<YtmTabTrackState, 'tabId'> {
 
   return {
     available: true,
+    userSignedIn,
     videoId: hasTrack ? videoId : null,
     title: hasTrack ? title : '',
     artist: hasTrack ? artist : '',
@@ -197,6 +219,7 @@ export default defineContentScript({
 
     function fingerprintOf(s: Omit<YtmTabTrackState, 'tabId'>): string {
       return [
+        s.userSignedIn ? 'signed' : 'anon',
         s.videoId ?? '',
         s.title,
         s.artist,

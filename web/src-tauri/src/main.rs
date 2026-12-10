@@ -199,8 +199,9 @@ fn desktop_open_extension_folder(state: State<'_, AppState>) -> Result<String, S
         .to_string();
     #[cfg(windows)]
     {
+        // Highlight the `chrome-extension` folder in Explorer so the user can drag-and-drop it straight onto chrome://extensions!
         Command::new("explorer.exe")
-            .arg(&clean_str)
+            .arg(format!("/select,{clean_str}"))
             .spawn()
             .map_err(|e| format!("Failed to open Explorer at {clean_str}: {e}"))?;
     }
